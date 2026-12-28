@@ -715,20 +715,16 @@
             <div id="sweater-3d-wrapper" class="relative w-full h-[460px] sm:h-[550px] studio-3d-stage rounded-2xl border border-sand/80 overflow-hidden shadow-inner">
               <div id="sweater-3d-stage" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
 
-              <!-- HUD discreto arriba izquierda -->
-              <div class="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 z-10">
-                <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold tracking-wider uppercase text-emerald-300">
-                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span id="hud-3d-spec-badge">SIMULADOR 3D · MERINO 3-CABOS 7GG</span>
-                </div>
-                <span class="text-[10px] text-white/75 bg-black/35 px-2 py-0.5 rounded-md backdrop-blur-sm w-fit">Arrastra para rotar · Rueda para zoom</span>
+              <!-- HUD mínimo superior izquierda -->
+              <div class="pointer-events-none absolute top-3 left-3 z-10">
+                <span class="text-[10.5px] font-medium text-charcoal/80 bg-white/85 border border-sand/80 px-2.5 py-1 rounded-lg backdrop-blur-sm shadow-sm">Arrastra para rotar · Rueda para zoom</span>
               </div>
 
               <!-- INSET FLOTANTE: VISTA MICRO 3D DEL PUNTO (Stitch-Level 3D Preview) -->
-              <div id="macro-stitch-card" class="absolute bottom-3 right-3 z-10 w-[188px] sm:w-[224px] rounded-xl overflow-hidden border border-white/20 bg-[#1B2029]/92 shadow-2xl backdrop-blur-md">
-                <div class="px-2.5 py-1.5 border-b border-white/10 flex items-center justify-between gap-2 bg-black/35">
-                  <span class="text-[10px] font-bold tracking-wider uppercase text-white/90 truncate">Micro-Estructura 3D</span>
-                  <button type="button" id="btn-close-macro-card" class="text-[10px] font-bold text-white/70 hover:text-white leading-none">✕</button>
+              <div id="macro-stitch-card" class="absolute bottom-3 right-3 z-10 w-[188px] sm:w-[224px] rounded-xl overflow-hidden border border-sand bg-white/95 shadow-2xl backdrop-blur-md">
+                <div class="px-2.5 py-1.5 border-b border-sand/80 flex items-center justify-between gap-2 bg-linen/90">
+                  <span class="text-[10px] font-bold tracking-wider uppercase text-charcoal truncate">Micro-Estructura 3D</span>
+                  <button type="button" id="btn-close-macro-card" class="text-[10px] font-bold text-muted hover:text-charcoal leading-none">✕</button>
                 </div>
                 <canvas id="macro-stitch-canvas" width="224" height="190" class="w-full h-auto block"></canvas>
               </div>
@@ -740,7 +736,7 @@
             </div>
 
             <!-- TIRA DE PIEZAS DE MOLDE 2D (Delantero / Espalda / Mangas) -->
-            <div id="pattern-pieces-card" class="w-full mt-3 rounded-xl border border-sand bg-linen/80 p-2.5 space-y-1.5">
+            <div id="pattern-pieces-card" class="w-full mt-3 rounded-xl border border-sand atelier-grid-paper p-2.5 space-y-1.5">
               <div class="flex items-center justify-between gap-2 px-1">
                 <div class="flex items-center gap-2">
                   <span class="text-[10.5px] font-bold uppercase tracking-wider text-muted">Molde de Piezas 2D</span>

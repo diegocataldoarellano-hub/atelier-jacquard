@@ -54,6 +54,9 @@ function syncStudioThemeUI() {
   const icon = document.getElementById('studio-theme-icon');
   if (icon) icon.textContent = state.studioDarkMode ? '☀️' : '🌙';
   sync3dBackdropTheme();
+  if (macroStitchCanvas && state.showMacroStitch && state.sweaterViewMode === '3d') {
+    renderMacroStitch3d(macroStitchCanvas);
+  }
 }
 
 function syncViewModeUI() {

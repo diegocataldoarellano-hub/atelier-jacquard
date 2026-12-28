@@ -67,10 +67,10 @@ function createLoopSpriteForColor(
   height.height = h;
   const hctx = height.getContext('2d')!;
 
-  const legW = Math.max(2.4, sw * (0.315 + yarnFactor * 0.065));
-  const shadowCol = shadeColor(hex, -48);
-  const midDark = shadeColor(hex, -22);
-  const hiCol = shadeColor(hex, 24);
+  const legW = Math.max(2.5, sw * (0.33 + yarnFactor * 0.065));
+  const shadowCol = shadeColor(hex, -28);
+  const midDark = shadeColor(hex, -16);
+  const hiCol = shadeColor(hex, 22);
   const tipY = sh * 1.08;
   const topY = sh * 0.08;
 
@@ -83,8 +83,8 @@ function createLoopSpriteForColor(
     ctx.lineCap = 'round';
     hctx.lineCap = 'round';
 
-    ctx.strokeStyle = 'rgba(14, 10, 7, 0.58)';
-    ctx.lineWidth = legW * 1.46;
+    ctx.strokeStyle = 'rgba(42, 32, 22, 0.26)';
+    ctx.lineWidth = legW * 1.38;
     drawVLeg(ctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
     ctx.stroke();
 
@@ -104,7 +104,7 @@ function createLoopSpriteForColor(
     hctx.stroke();
 
     ctx.strokeStyle = hex;
-    ctx.lineWidth = legW * 0.82;
+    ctx.lineWidth = legW * 0.9;
     drawVLeg(ctx, xStart, topY + 0.4, xCtrl1, sh * 0.46, xCtrl2, sh * 0.8, xEnd, tipY - 0.5);
     ctx.stroke();
 
@@ -132,20 +132,11 @@ function createLoopSpriteForColor(
       const px = xStart + (xEnd - xStart) * f;
       const py = topY + (tipY - topY) * f;
       const dir = isRight ? -1 : 1;
-
-      ctx.strokeStyle = midDark;
-      ctx.globalAlpha = (0.36 + (twistPct / 100) * 0.44) * yarnFactor;
-      ctx.lineWidth = Math.max(0.7, legW * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(px - dir * legW * 0.36, py - sh * 0.08);
-      ctx.lineTo(px + dir * legW * 0.36, py + sh * 0.08);
-      ctx.stroke();
-
-      hctx.strokeStyle = '#626262';
-      hctx.lineWidth = Math.max(0.7, legW * 0.24);
+      hctx.strokeStyle = '#6A6A6A';
+      hctx.lineWidth = Math.max(0.7, legW * 0.22);
       hctx.beginPath();
-      hctx.moveTo(px - dir * legW * 0.36, py - sh * 0.08);
-      hctx.lineTo(px + dir * legW * 0.36, py + sh * 0.08);
+      hctx.moveTo(px - dir * legW * 0.34, py - sh * 0.07);
+      hctx.lineTo(px + dir * legW * 0.34, py + sh * 0.07);
       hctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -153,23 +144,8 @@ function createLoopSpriteForColor(
 
   paintArm(false);
   paintArm(true);
-
-  if (fuzzPct > 18 && w >= 10) {
-    const fuzzCount = Math.round((fuzzPct / 100) * 8);
-    ctx.strokeStyle = hiCol;
-    ctx.lineWidth = 0.65;
-    for (let i = 0; i < fuzzCount; i++) {
-      const side = i % 2 === 0 ? 0.08 : 0.92;
-      const fy = sh * (0.14 + ((i * 0.31) % 0.72));
-      const ang = (i % 2 === 0 ? -2.5 : -0.6) + (i % 3) * 0.22;
-      ctx.globalAlpha = 0.26 + (fuzzPct / 100) * 0.3;
-      ctx.beginPath();
-      ctx.moveTo(w * side, fy);
-      ctx.lineTo(w * side + Math.cos(ang) * 2.4, fy + Math.sin(ang) * 2.4);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
+  void fuzzPct;
+  void midDark;
 
   return { albedo, height };
 }
@@ -258,43 +234,50 @@ function drawRibSheet(
   ribColor: string,
   pitchPx: number
 ) {
-  albedoCtx.fillStyle = shadeColor(ribColor, -18);
+  albedoCtx.fillStyle = shadeColor(ribColor, -14);
   albedoCtx.fillRect(0, 0, w, h);
-  bumpCtx.fillStyle = '#262626';
+  bumpCtx.fillStyle = '#484848';
   bumpCtx.fillRect(0, 0, w, h);
 
-  const pitch = Math.max(10, Math.round(pitchPx));
-  const hiColor = shadeColor(ribColor, 22);
-  const darkColor = shadeColor(ribColor, -42);
+  const pitch = Math.max(12, Math.round(pitchPx));
+  const hiColor = shadeColor(ribColor, 16);
+  const darkColor = shadeColor(ribColor, -22);
 
   for (let x = 0; x < w; x += pitch) {
-    albedoCtx.fillStyle = ribColor;
-    albedoCtx.fillRect(x + pitch * 0.08, 0, pitch * 0.54, h);
-    albedoCtx.fillStyle = hiColor;
-    albedoCtx.globalAlpha = 0.28;
-    albedoCtx.fillRect(x + pitch * 0.22, 0, pitch * 0.26, h);
+    // Gradiente cilíndrico suave por cada columna de punto elástico (sin franjas negras duras)
+    const colGrad = albedoCtx.createLinearGradient(x, 0, x + pitch, 0);
+    colGrad.addColorStop(0.0, darkColor);
+    colGrad.addColorStop(0.18, ribColor);
+    colGrad.addColorStop(0.38, hiColor);
+    colGrad.addColorStop(0.58, ribColor);
+    colGrad.addColorStop(0.84, darkColor);
+    colGrad.addColorStop(1.0, darkColor);
+    albedoCtx.fillStyle = colGrad;
+    albedoCtx.fillRect(x, 0, pitch, h);
 
-    albedoCtx.fillStyle = darkColor;
-    albedoCtx.globalAlpha = 0.52;
-    albedoCtx.fillRect(x + pitch * 0.64, 0, pitch * 0.34, h);
-
-    albedoCtx.globalAlpha = 0.36;
+    // Mini puntadas en V sutiles sobre la cresta del ribete
+    albedoCtx.globalAlpha = 0.24;
     albedoCtx.strokeStyle = hiColor;
-    albedoCtx.lineWidth = 1.2;
-    for (let y = 0; y < h; y += pitch * 1.05) {
+    albedoCtx.lineWidth = 1.05;
+    for (let y = 0; y < h; y += pitch * 0.9) {
       albedoCtx.beginPath();
-      albedoCtx.moveTo(x + pitch * 0.14, y);
-      albedoCtx.lineTo(x + pitch * 0.35, y + pitch * 0.55);
+      albedoCtx.moveTo(x + pitch * 0.16, y);
+      albedoCtx.lineTo(x + pitch * 0.36, y + pitch * 0.48);
       albedoCtx.lineTo(x + pitch * 0.56, y);
       albedoCtx.stroke();
     }
+    albedoCtx.globalAlpha = 1;
 
-    bumpCtx.fillStyle = '#EAEAEA';
-    bumpCtx.fillRect(x + pitch * 0.12, 0, pitch * 0.46, h);
-    bumpCtx.fillStyle = '#141414';
-    bumpCtx.fillRect(x + pitch * 0.64, 0, pitch * 0.34, h);
+    const bumpGrad = bumpCtx.createLinearGradient(x, 0, x + pitch, 0);
+    bumpGrad.addColorStop(0.0, '#4a4a4a');
+    bumpGrad.addColorStop(0.18, '#b4b4b4');
+    bumpGrad.addColorStop(0.38, '#e2e2e2');
+    bumpGrad.addColorStop(0.58, '#b2b2b2');
+    bumpGrad.addColorStop(0.84, '#4a4a4a');
+    bumpGrad.addColorStop(1.0, '#4a4a4a');
+    bumpCtx.fillStyle = bumpGrad;
+    bumpCtx.fillRect(x, 0, pitch, h);
   }
-  albedoCtx.globalAlpha = 1;
 }
 
 function getPatternColorAt(grid: number[][], palette: string[], fallbackHex: string, r: number, c: number, transparentZero: boolean): string {
@@ -450,14 +433,14 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
     return sp;
   };
 
-  tCtx.fillStyle = shadeColor(bodyHex, -65);
+  tCtx.fillStyle = shadeColor(bodyHex, -34);
   tCtx.fillRect(0, 0, W, H);
   tbCtx.fillStyle = '#141414';
   tbCtx.fillRect(0, 0, W, H);
   trCtx.fillStyle = '#ECECEC';
   trCtx.fillRect(0, 0, W, H);
 
-  sCtx.fillStyle = shadeColor(sleeveHex, -65);
+  sCtx.fillStyle = shadeColor(sleeveHex, -34);
   sCtx.fillRect(0, 0, SW, SH);
   sbCtx.fillStyle = '#141414';
   sbCtx.fillRect(0, 0, SW, SH);
@@ -662,7 +645,7 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
     }
   }
 
-  drawRibSheet(rCtx, rbCtx, 512, 512, ribHex, Math.max(12, Math.round(sw * 1.15)));
+  drawRibSheet(rCtx, rbCtx, 512, 512, ribHex, Math.max(13, Math.min(18, Math.round(sw * 0.6))));
 
   const normStrength = 2.05 + yarnFactor * 1.35;
   const torsoNormal = bumpToNormalCanvas(torsoBump, 1024, 640, normStrength);

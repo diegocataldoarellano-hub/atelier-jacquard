@@ -456,8 +456,6 @@ export function syncYarnPhysicsInputs() {
   const yp = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
   const gBadge = document.getElementById('garment-yarn-badge');
   if (gBadge) gBadge.textContent = `${yp.name} (${yp.gaugeLabel})`;
-  const hudSpec = document.getElementById('hud-3d-spec-badge');
-  if (hudSpec) hudSpec.textContent = `SIMULADOR 3D · ${yp.name.toUpperCase()} (${yp.gaugeLabel.toUpperCase()})`;
 
   document.querySelectorAll<HTMLInputElement>('input[name="jacquard-backing"]').forEach((r) => {
     r.checked = r.value === state.jacquardBacking;

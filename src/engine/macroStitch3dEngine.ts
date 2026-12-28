@@ -133,8 +133,8 @@ function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number): T
   ) => {
     const segs = 22;
     const radSegs = 8;
-    const orbitR = 0.058 * legRadiusScale;
-    const plyR = 0.068 * legRadiusScale;
+    const orbitR = 0.064 * legRadiusScale;
+    const plyR = 0.08 * legRadiusScale;
     const frames = centerCurve.computeFrenetFrames(segs, false);
 
     // Evaluamos centro helicoidal de este cabo específico a lo largo del punto V
@@ -240,8 +240,8 @@ function initMacroWebGl(canvas: HTMLCanvasElement): boolean {
   macroCamera.lookAt(0, 0, 0);
 
   // Luz rasante fotográfica lateral/superior para marcar la torsión de los 3 cabos con sombra propia
-  const rakingKey = new THREE.DirectionalLight(0xfff1dc, 2.45);
-  rakingKey.position.set(4.1, 3.2, 1.85);
+  const rakingKey = new THREE.DirectionalLight(0xfff4e2, 2.65);
+  rakingKey.position.set(4.1, 3.2, 1.95);
   rakingKey.castShadow = true;
   rakingKey.shadow.mapSize.set(1024, 1024);
   rakingKey.shadow.camera.near = 1;
@@ -254,11 +254,11 @@ function initMacroWebGl(canvas: HTMLCanvasElement): boolean {
   rakingKey.shadow.normalBias = 0.012;
   macroScene.add(rakingKey);
 
-  const hemi = new THREE.HemisphereLight(0xd4deee, 0x161412, 0.3);
+  const hemi = new THREE.HemisphereLight(0xf6f0e4, 0x2c2620, 0.62);
   macroScene.add(hemi);
 
-  const fillRim = new THREE.DirectionalLight(0xd2def5, 0.62);
-  fillRim.position.set(-3.2, -1.8, 1.6);
+  const fillRim = new THREE.DirectionalLight(0xeef2fb, 0.92);
+  fillRim.position.set(-3.2, -1.8, 1.8);
   macroScene.add(fillRim);
 
   const { normalMap, dispMap } = getFiberTextures();
@@ -319,13 +319,16 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   const fuzz = (state.yarnFuzz ?? yarnProf.fuzz) / 100;
   const bodyHex = state.zones.body || '#EBE3D5';
 
-  // Actualizar fondo sombreado del tejido base tras los puntos
+  // Actualizar fondo sombreado del tejido base tras los puntos (cálido en sombra, luminoso como lana real)
   if (backingMesh) {
     const bgMat = backingMesh.material as THREE.MeshStandardMaterial;
-    bgMat.color.set(shadeColor(bodyHex, -46));
+    bgMat.color.set(shadeColor(bodyHex, -28));
   }
   if (macroScene) {
-    macroScene.background = new THREE.Color(shadeColor(bodyHex, -60));
+    macroScene.background = new THREE.Color(shadeColor(bodyHex, -38));
+  }
+  if (macroRenderer) {
+    macroRenderer.toneMappingExposure = state.studioDarkMode ? 0.96 : 1.06;
   }
   yarnWoolMat.sheen = 0.4 + fuzz * 0.55;
   yarnWoolMat.displacementScale = 0.008 + fuzz * 0.008;
@@ -353,8 +356,8 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
     lastTemplateKey = templateKey;
   }
 
-  const camDist = state.gauge === 'chunky' ? 6.6 : state.gauge === 'fine' ? 8.2 : 7.4;
-  macroCamera.position.set(0.32, -0.42, camDist);
+  const camDist = state.gauge === 'chunky' ? 6.2 : state.gauge === 'fine' ? 7.8 : 7.0;
+  macroCamera.position.set(0.28, -0.38, camDist);
   macroCamera.lookAt(0, 0, 0);
   if (macroBokeh) {
     const uniforms = (macroBokeh as unknown as { uniforms?: Record<string, { value: number }> }).uniforms;
@@ -366,8 +369,8 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   const centerC = Math.max(0, Math.floor(((grid[0]?.length || 1) - cols) * 0.5));
 
   const dummy = new THREE.Object3D();
-  const colPitch = 0.88;
-  const rowPitch = 0.78;
+  const colPitch = 0.78;
+  const rowPitch = 0.72;
   const colColor = new THREE.Color();
 
   let seed = 3137;

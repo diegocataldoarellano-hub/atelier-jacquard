@@ -41,13 +41,46 @@ body.studio-dark {
 }
 
 .studio-3d-stage {
+  background-color: #F6F2EA;
+  background-image: radial-gradient(circle at 50% 38%, #FAF8F3 0%, #EFEAE0 68%, #E4DDD0 100%);
+}
+
+body.studio-dark .studio-3d-stage {
   background-color: #1A1F28;
-  background-image: radial-gradient(circle at 50% 36%, #2F3645 0%, #1E242E 58%, #13171E 100%);
+  background-image: radial-gradient(circle at 50% 36%, #2f3338 0%, #24272c 62%, #181a1d 100%);
+}
+
+.atelier-grid-paper {
+  background-color: #FBF8F2;
+  background-image:
+    linear-gradient(to right, rgba(154, 140, 120, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(154, 140, 120, 0.12) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+body.studio-dark .atelier-grid-paper {
+  background-color: #191E28;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
 }
 
 body.studio-dark .studio-backdrop {
   background-color: #12151C;
   background-image: radial-gradient(circle at 50% 38%, #2E3544 0%, #1B202A 58%, #0E1117 100%);
+}
+
+body.studio-dark #macro-stitch-card {
+  background-color: rgba(27, 32, 41, 0.94);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+body.studio-dark #macro-stitch-card > div:first-child {
+  background-color: rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body.studio-dark #macro-stitch-card span,
+body.studio-dark #macro-stitch-card button {
+  color: rgba(255, 255, 255, 0.9);
 }
 
 body.studio-dark :not(#print-sheet-container) .bg-white,
