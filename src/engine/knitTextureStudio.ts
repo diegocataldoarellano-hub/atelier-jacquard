@@ -234,31 +234,40 @@ function drawRibSheet(
   ribColor: string,
   pitchPx: number
 ) {
-  albedoCtx.fillStyle = shadeColor(ribColor, -14);
+  const colTmp = ribColor.replace('#', '');
+  const r0 = parseInt(colTmp.slice(0, 2), 16) || 92;
+  const g0 = parseInt(colTmp.slice(2, 4), 16) || 58;
+  const b0 = parseInt(colTmp.slice(4, 6), 16) || 40;
+  const luma = (0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0) / 255;
+  const isDarkRib = luma < 0.35;
+
+  const baseRib = isDarkRib ? shadeColor(ribColor, 4) : ribColor;
+  const hiColor = isDarkRib ? shadeColor(ribColor, 20) : shadeColor(ribColor, 16);
+  const darkColor = isDarkRib ? shadeColor(ribColor, -12) : shadeColor(ribColor, -20);
+
+  albedoCtx.fillStyle = darkColor;
   albedoCtx.fillRect(0, 0, w, h);
-  bumpCtx.fillStyle = '#484848';
+  bumpCtx.fillStyle = '#5a5a5a';
   bumpCtx.fillRect(0, 0, w, h);
 
   const pitch = Math.max(12, Math.round(pitchPx));
-  const hiColor = shadeColor(ribColor, 16);
-  const darkColor = shadeColor(ribColor, -22);
 
   for (let x = 0; x < w; x += pitch) {
-    // Gradiente cilíndrico suave por cada columna de punto elástico (sin franjas negras duras)
+    // Gradiente cilíndrico suave por cada columna de punto elástico visible incluso en lanas oscuras
     const colGrad = albedoCtx.createLinearGradient(x, 0, x + pitch, 0);
     colGrad.addColorStop(0.0, darkColor);
-    colGrad.addColorStop(0.18, ribColor);
+    colGrad.addColorStop(0.18, baseRib);
     colGrad.addColorStop(0.38, hiColor);
-    colGrad.addColorStop(0.58, ribColor);
+    colGrad.addColorStop(0.58, baseRib);
     colGrad.addColorStop(0.84, darkColor);
     colGrad.addColorStop(1.0, darkColor);
     albedoCtx.fillStyle = colGrad;
     albedoCtx.fillRect(x, 0, pitch, h);
 
-    // Mini puntadas en V sutiles sobre la cresta del ribete
-    albedoCtx.globalAlpha = 0.24;
+    // Mini puntadas en V definidas sobre cada cresta del ribete
+    albedoCtx.globalAlpha = isDarkRib ? 0.34 : 0.24;
     albedoCtx.strokeStyle = hiColor;
-    albedoCtx.lineWidth = 1.05;
+    albedoCtx.lineWidth = 1.1;
     for (let y = 0; y < h; y += pitch * 0.9) {
       albedoCtx.beginPath();
       albedoCtx.moveTo(x + pitch * 0.16, y);
@@ -269,12 +278,12 @@ function drawRibSheet(
     albedoCtx.globalAlpha = 1;
 
     const bumpGrad = bumpCtx.createLinearGradient(x, 0, x + pitch, 0);
-    bumpGrad.addColorStop(0.0, '#4a4a4a');
-    bumpGrad.addColorStop(0.18, '#b4b4b4');
-    bumpGrad.addColorStop(0.38, '#e2e2e2');
-    bumpGrad.addColorStop(0.58, '#b2b2b2');
-    bumpGrad.addColorStop(0.84, '#4a4a4a');
-    bumpGrad.addColorStop(1.0, '#4a4a4a');
+    bumpGrad.addColorStop(0.0, '#5a5a5a');
+    bumpGrad.addColorStop(0.18, '#b8b8b8');
+    bumpGrad.addColorStop(0.38, '#e4e4e4');
+    bumpGrad.addColorStop(0.58, '#b6b6b6');
+    bumpGrad.addColorStop(0.84, '#5a5a5a');
+    bumpGrad.addColorStop(1.0, '#5a5a5a');
     bumpCtx.fillStyle = bumpGrad;
     bumpCtx.fillRect(x, 0, pitch, h);
   }
