@@ -12,6 +12,7 @@ import type {
   GarmentCategory,
   GaugeId,
   ImageAnalysisData,
+  JacquardBackingMode,
   KnitDirection,
   LayoutMode,
   MotifRect,
@@ -20,7 +21,9 @@ import type {
   SelectionClipboard,
   SelectionRect,
   StudioDrawerTab,
+  SweaterViewMode,
   SwatchEntry,
+  YarnTypeId,
 } from '../types/atelier';
 
 export interface AppState {
@@ -31,6 +34,15 @@ export interface AppState {
   sweaterType: string;
   placement: string;
   gauge: GaugeId;
+  yarnType: YarnTypeId;
+  yarnFuzz: number; // 0..100
+  yarnTwist: number; // 0..100
+  yarnTension: number; // 0.8..1.6 N
+  sweaterViewMode: SweaterViewMode;
+  studioDarkMode: boolean;
+  showMacroStitch: boolean;
+  autoRotate3D: boolean;
+  jacquardBacking: JacquardBackingMode;
   realisticTexture: boolean;
   yarnLook: number; // 0..100 slider continuo Knithub
   repeatsX: number; // 1..6 slider repetición X
@@ -153,12 +165,12 @@ const defaultVariant: ColorVariant = {
   id: 'var-default',
   name: 'Nórdico Clásico',
   zones: {
-    body: '#F3EFE6',
-    sleeves: '#F3EFE6',
-    rib: '#2B3F5C',
-    buttons: '#5C3A28',
+    body: '#EBE3D5',
+    sleeves: '#EBE3D5',
+    rib: '#1E2D4A',
+    buttons: '#6A422B',
   },
-  jqColors: ['#F3EFE6', '#2B3F5C', '#B83B3B', '#6E8CA6', '#1B283D'],
+  jqColors: ['#EBE3D5', '#1E2D4A', '#B8392E', '#C9892E', '#142038'],
   knittingRow: 1,
 };
 
@@ -170,6 +182,15 @@ export const state: AppState = {
   sweaterType: 'crewneck',
   placement: 'yoke',
   gauge: 'medium',
+  yarnType: 'merino_7gg',
+  yarnFuzz: 38,
+  yarnTwist: 74,
+  yarnTension: 1.2,
+  sweaterViewMode: '3d',
+  studioDarkMode: false,
+  showMacroStitch: true,
+  autoRotate3D: false,
+  jacquardBacking: 'fair_isle',
   realisticTexture: true,
   yarnLook: 80,
   repeatsX: 2,

@@ -18,18 +18,18 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
   {
     id: 'garment',
     icon: '🧥',
-    title: 'Prenda, Accesorios y Textura',
-    badge: 'Base del Proyecto',
+    title: 'Simulador 3D en Maniquí, Prendas y Micro-Punto',
+    badge: 'Base del Estudio 3D',
     summary:
-      'Elige entre 16 siluetas de chaleco (Cuello Redondo, V, Cárdigan, Canesú Nórdico, Poncho, Hoodie…) o 3 accesorios (Gorro, Mitones, Calcetines). Todo se dibuja en escala real y permite hacer clic directo sobre la prenda para pintar zonas.',
+      'Visualiza 16 chalecos y 3 accesorios tejidos sobre un maniquí de lino en 3D (arrastra para girar 360°), inspecciona el Micro 3D de cabos y pelusa en primer plano, o cambia con 1 clic a Molde 2D + Cotas.',
     win: 'garment',
     layout: 'sweater',
     targetSelector: '[data-win-trigger="garment"]',
     steps: [
-      'Haz clic en el símbolo Prenda en la barra izquierda para abrir la ventana flotante sin tapar el lienzo.',
-      'Alterna entre Chalecos (16) y Accesorios (3) o escribe para filtrar modelos al instante.',
-      'Ajusta Grosor de Lana (Fina, Media DK o Gruesa): esto recalcula automáticamente puntos y filas por cada 10 cm.',
-      'Controla el slider Yarn-Look (0% gráfico plano ↔ 100% punto en V realista) y activa Puños para repetir una guarda secundaria.',
+      'Arrastra el maniquí 3D en el lienzo central para girar 360° o usa ⌖ y ↻ 360° en la cabecera; el recuadro inferior derecho muestra el Micro-Punto 3D real en tiempo real.',
+      'Haz clic en Prenda en la barra izquierda para cambiar entre 16 modelos (Cuello Redondo, Cárdigan con botones, Gorro con pompón…) o filtra por nombre.',
+      'Abre Lanas para elegir entre 6 tipos de hilado reales (Merino 7GG, Alpaca Peinada 5GG, Rústica 3GG, Algodón 12GG, Mohair Bruma), ajustar Pelusa/Torsión y probar Colorways A–D.',
+      'Alterna a "Molde 2D + Cotas" cuando desees ver medidas en cm, hacer clic directo sobre zonas o arrastrar motivos libres.',
     ],
     proTip:
       'Pasa el mouse sobre el cuerpo, mangas, pretina o botones en el lienzo central: al hacer clic se pintan al instante con tu color activo.',

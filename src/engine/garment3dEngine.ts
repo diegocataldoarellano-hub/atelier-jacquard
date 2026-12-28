@@ -1,0 +1,1691 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { YARN_TYPE_PROFILES } from '../data/sweaters';
+import { state } from '../state/store';
+import { shadeColor } from './color';
+import { build3dGarmentTextures } from './knitTextureStudio';
+
+let containerEl: HTMLElement | null = null;
+let renderer: THREE.WebGLRenderer | null = null;
+let composer: EffectComposer | null = null;
+let woolSsaoPass: WoolSSAOPass | null = null;
+let scene: THREE.Scene | null = null;
+let camera: THREE.PerspectiveCamera | null = null;
+let controls: OrbitControls | null = null;
+let garmentRoot: THREE.Group | null = null;
+let mannequinGroup: THREE.Group | null = null;
+let backdropTex: THREE.CanvasTexture | null = null;
+let keyLight: THREE.DirectionalLight | null = null;
+let rimLight: THREE.DirectionalLight | null = null;
+let hemiLight: THREE.HemisphereLight | null = null;
+let rafId: number | null = null;
+let resizeObs: ResizeObserver | null = null;
+let isInitialized = false;
+let webglSupported = true;
+const clock = new THREE.Clock();
+
+let outerFuzzShells: THREE.Mesh[] = [];
+let fpsAccum = 0;
+let fpsFrames = 0;
+let fpsDowngraded = false;
+
+let mannequinLinenTex: THREE.CanvasTexture | null = null;
+let furAlphaTexs: THREE.CanvasTexture[] = [];
+let currentTorsoAlbedoTex: THREE.CanvasTexture | null = null;
+let currentTorsoBumpTex: THREE.CanvasTexture | null = null;
+let currentTorsoNormalTex: THREE.CanvasTexture | null = null;
+let currentTorsoRoughTex: THREE.CanvasTexture | null = null;
+let currentTorsoAoTex: THREE.CanvasTexture | null = null;
+let currentSleeveAlbedoTex: THREE.CanvasTexture | null = null;
+let currentSleeveBumpTex: THREE.CanvasTexture | null = null;
+let currentSleeveNormalTex: THREE.CanvasTexture | null = null;
+let currentSleeveAoTex: THREE.CanvasTexture | null = null;
+let currentRibAlbedoTex: THREE.CanvasTexture | null = null;
+let currentRibBumpTex: THREE.CanvasTexture | null = null;
+let currentRibNormalTex: THREE.CanvasTexture | null = null;
+let currentRibAoTex: THREE.CanvasTexture | null = null;
+
+// Pase de Oclusión Ambiental en Espacio de Pantalla (SSAO) sobre DepthTexture WebGL2 para sombras suaves en axilas, codos y escote
+class WoolSSAOPass extends Pass {
+  private fsQuad: FullScreenQuad;
+  private mat: THREE.ShaderMaterial;
+  private cam: THREE.PerspectiveCamera;
+
+  constructor(cam: THREE.PerspectiveCamera, width: number, height: number) {
+    super();
+    this.cam = cam;
+    this.needsSwap = true;
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: null },
+        tDepth: { value: null },
+        uTexel: { value: new THREE.Vector2(1 / Math.max(1, width), 1 / Math.max(1, height)) },
+        uProj: { value: cam.projectionMatrix.clone() },
+        uInvProj: { value: cam.projectionMatrixInverse.clone() },
+        uRadius: { value: 0.088 },
+        uIntensity: { value: 0.56 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform vec2 uTexel;
+        uniform mat4 uProj;
+        uniform mat4 uInvProj;
+        uniform float uRadius;
+        uniform float uIntensity;
+        varying vec2 vUv;
+
+        vec3 getViewPos(vec2 uv, out float rawD) {
+          rawD = texture2D(tDepth, uv).x;
+          vec4 clip = vec4(uv * 2.0 - 1.0, rawD * 2.0 - 1.0, 1.0);
+          vec4 vp = uInvProj * clip;
+          return vp.xyz / max(1e-5, vp.w);
+        }
+
+        void main() {
+          vec4 base = texture2D(tDiffuse, vUv);
+          float dCenter = 1.0;
+          vec3 pCenter = getViewPos(vUv, dCenter);
+          if (dCenter >= 0.9998) {
+            gl_FragColor = base;
+            return;
+          }
+
+          float dTmp;
+          vec3 pR = getViewPos(vUv + vec2(uTexel.x, 0.0), dTmp);
+          vec3 pL = getViewPos(vUv - vec2(uTexel.x, 0.0), dTmp);
+          vec3 pU = getViewPos(vUv + vec2(0.0, uTexel.y), dTmp);
+          vec3 pD = getViewPos(vUv - vec2(0.0, uTexel.y), dTmp);
+
+          vec3 dx = abs(pR.z - pCenter.z) < abs(pCenter.z - pL.z) ? (pR - pCenter) : (pCenter - pL);
+          vec3 dy = abs(pU.z - pCenter.z) < abs(pCenter.z - pD.z) ? (pU - pCenter) : (pCenter - pD);
+          vec3 normal = normalize(cross(dx, dy));
+
+          float randAng = fract(sin(dot(vUv * 913.7, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+          float cR = cos(randAng);
+          float sR = sin(randAng);
+
+          float occ = 0.0;
+          const int SAMPLES = 12;
+          for (int i = 0; i < SAMPLES; i++) {
+            float fi = float(i) + 0.5;
+            float angle = fi * 2.39996323; // ángulo áureo para muestreo uniforme sin banding
+            float radFrac = sqrt(fi / float(SAMPLES));
+            vec2 dir2 = vec2(cos(angle), sin(angle));
+            vec2 rotDir = vec2(dir2.x * cR - dir2.y * sR, dir2.x * sR + dir2.y * cR);
+            vec3 offsetView = pCenter + (normal * 0.36 + vec3(rotDir * 0.92, 0.25)) * (uRadius * radFrac);
+
+            vec4 proj = uProj * vec4(offsetView, 1.0);
+            vec2 sUv = (proj.xy / max(1e-5, proj.w)) * 0.5 + 0.5;
+            if (sUv.x > 0.002 && sUv.x < 0.998 && sUv.y > 0.002 && sUv.y < 0.998) {
+              float sRawD;
+              vec3 sPos = getViewPos(sUv, sRawD);
+              float rangeCheck = smoothstep(0.0, 1.0, uRadius * 1.4 / max(0.001, abs(pCenter.z - sPos.z)));
+              float isOccluded = step(offsetView.z + 0.0035, sPos.z);
+              occ += isOccluded * rangeCheck;
+            }
+          }
+
+          float ao = 1.0 - clamp((occ / float(SAMPLES)) * uIntensity * 1.45, 0.0, 0.65);
+          gl_FragColor = vec4(base.rgb * ao, base.a);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.fsQuad = new FullScreenQuad(this.mat);
+  }
+
+  setSize(width: number, height: number) {
+    this.mat.uniforms.uTexel.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
+  }
+
+  render(
+    rendererRef: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget
+  ) {
+    this.mat.uniforms.tDiffuse.value = readBuffer.texture;
+    this.mat.uniforms.tDepth.value = readBuffer.depthTexture;
+    this.mat.uniforms.uProj.value.copy(this.cam.projectionMatrix);
+    this.mat.uniforms.uInvProj.value.copy(this.cam.projectionMatrixInverse);
+    if (this.renderToScreen) {
+      rendererRef.setRenderTarget(null);
+    } else {
+      rendererRef.setRenderTarget(writeBuffer);
+    }
+    this.fsQuad.render(rendererRef);
+  }
+
+  dispose() {
+    this.mat.dispose();
+    this.fsQuad.dispose();
+  }
+}
+
+function disposeGroup(group: THREE.Group) {
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+    if (child instanceof THREE.Group) {
+      disposeGroup(child);
+    } else if (child instanceof THREE.Mesh) {
+      child.geometry?.dispose();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach((m) => m?.dispose());
+    }
+  }
+}
+
+function createLinenMannequinTexture(): THREE.CanvasTexture {
+  if (mannequinLinenTex) return mannequinLinenTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#8C7A65';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Entramado grueso de lino crudo tostado de sastre (contraste inmediato frente a lanas claras)
+  ctx.strokeStyle = 'rgba(56, 44, 32, 0.24)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 256; i += 3) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.moveTo(0, i);
+    ctx.lineTo(256, i);
+    ctx.stroke();
+  }
+  // Costuras verticales oscuras características del maniquí de taller
+  ctx.strokeStyle = 'rgba(42, 32, 24, 0.56)';
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ctx.moveTo(64, 0);
+  ctx.lineTo(64, 256);
+  ctx.moveTo(192, 0);
+  ctx.lineTo(192, 256);
+  ctx.stroke();
+
+  mannequinLinenTex = new THREE.CanvasTexture(c);
+  mannequinLinenTex.colorSpace = THREE.SRGBColorSpace;
+  mannequinLinenTex.wrapS = THREE.RepeatWrapping;
+  mannequinLinenTex.wrapT = THREE.RepeatWrapping;
+  mannequinLinenTex.repeat.set(2, 2);
+  return mannequinLinenTex;
+}
+
+function createBackdropTexture(darkMode: boolean): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(256, 224, 24, 256, 256, 368);
+  if (darkMode) {
+    // Estudio fotográfico textil neutro (#2f3338 detrás del torso desvaneciéndose a #181a1d)
+    grad.addColorStop(0.0, '#2f3338');
+    grad.addColorStop(0.35, '#2b2e33');
+    grad.addColorStop(0.7, '#212428');
+    grad.addColorStop(1.0, '#181a1d');
+  } else {
+    grad.addColorStop(0.0, '#FFFFFF');
+    grad.addColorStop(0.65, '#F3EDE3');
+    grad.addColorStop(1.0, '#E2D9C9');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Ruido gradiente 3D determinista suave (C2 quíntico) para arrugas orgánicas de tejido
+function hash3(ix: number, iy: number, iz: number): number {
+  const n = Math.sin(ix * 127.1 + iy * 311.7 + iz * 74.7) * 43758.5453123;
+  return (n - Math.floor(n)) * 2 - 1;
+}
+
+function noise3D(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+  const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const c000 = hash3(ix, iy, iz);
+  const c100 = hash3(ix + 1, iy, iz);
+  const c010 = hash3(ix, iy + 1, iz);
+  const c110 = hash3(ix + 1, iy + 1, iz);
+  const c001 = hash3(ix, iy, iz + 1);
+  const c101 = hash3(ix + 1, iy, iz + 1);
+  const c011 = hash3(ix, iy + 1, iz + 1);
+  const c111 = hash3(ix + 1, iy + 1, iz + 1);
+
+  return lerp(
+    lerp(lerp(c000, c100, ux), lerp(c010, c110, ux), uy),
+    lerp(lerp(c001, c101, ux), lerp(c011, c111, ux), uy),
+    uz
+  );
+}
+
+function fbm3D(x: number, y: number, z: number): number {
+  return noise3D(x, y, z) * 0.65 + noise3D(x * 2.13, y * 2.13, z * 2.13) * 0.35;
+}
+
+// Caches compartidos de texturas alpha para no clonar en cada reconstrucción
+const furAlphaCache = new Map<string, THREE.CanvasTexture[]>();
+function getFurAlphaTextures(repX: number, repY: number): THREE.CanvasTexture[] {
+  if (furAlphaTexs.length !== 3) {
+    furAlphaTexs.forEach((t) => t.dispose());
+    furAlphaTexs = [];
+    const densityCounts = [2800, 1550, 720];
+    for (let layer = 0; layer < 3; layer++) {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, 512, 512);
+
+      let seed = 8117 + layer * 4099;
+      const rand = () => {
+        seed = (seed * 48271) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+
+      const count = densityCounts[layer];
+      for (let i = 0; i < count; i++) {
+        const px = rand() * 512;
+        const py = rand() * 512;
+        const ang = rand() * Math.PI * 2;
+        const len = 1.6 + rand() * (3.8 - layer * 0.4);
+        const br = Math.round(145 + rand() * 110);
+        ctx.strokeStyle = `rgb(${br},${br},${br})`;
+        ctx.lineWidth = layer === 0 ? 1.1 : 0.85;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(
+          px + Math.cos(ang + 0.35) * len * 0.55,
+          py + Math.sin(ang + 0.35) * len * 0.55,
+          px + Math.cos(ang) * len,
+          py + Math.sin(ang) * len
+        );
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      furAlphaTexs.push(tex);
+    }
+  }
+  const cacheKey = `${repX.toFixed(1)}_${repY.toFixed(1)}`;
+  let set = furAlphaCache.get(cacheKey);
+  if (!set) {
+    set = furAlphaTexs.map((baseTex) => {
+      const t = baseTex.clone();
+      t.repeat.set(repX, repY);
+      t.needsUpdate = true;
+      return t;
+    });
+    furAlphaCache.set(cacheKey, set);
+  }
+  return set;
+}
+
+function addFurShellLayers(
+  baseGeo: THREE.BufferGeometry,
+  albedoTex: THREE.CanvasTexture,
+  fuzzRatio: number,
+  repX: number,
+  repY: number,
+  targetGroup: THREE.Group
+) {
+  if (!state.realisticTexture || fuzzRatio < 0.08) return;
+  const posAttr = baseGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const normAttr = baseGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!posAttr || !normAttr) return;
+
+  const offsets = [0.0015, 0.003, 0.0045];
+  const baseOpacities = [0.35, 0.2, 0.1];
+  const fuzzScale = Math.max(0.45, Math.min(1.25, 0.55 + fuzzRatio * 0.7));
+  const alphaClones = getFurAlphaTextures(repX, repY);
+
+  offsets.forEach((off, layerIdx) => {
+    const shellGeo = baseGeo.clone();
+    const sPos = shellGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < sPos.count; i++) {
+      sPos.setXYZ(
+        i,
+        posAttr.getX(i) + normAttr.getX(i) * off,
+        posAttr.getY(i) + normAttr.getY(i) * off,
+        posAttr.getZ(i) + normAttr.getZ(i) * off
+      );
+    }
+    sPos.needsUpdate = true;
+
+    const shellMat = new THREE.MeshStandardMaterial({
+      map: albedoTex,
+      alphaMap: alphaClones[layerIdx],
+      transparent: true,
+      opacity: baseOpacities[layerIdx] * fuzzScale,
+      depthWrite: false,
+      roughness: 0.98,
+      metalness: 0.0,
+      side: THREE.FrontSide,
+    });
+
+    const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    shellMesh.castShadow = false;
+    shellMesh.receiveShadow = true;
+    shellMesh.renderOrder = 2 + layerIdx;
+    if (layerIdx === 2) {
+      if (fpsDowngraded) shellMesh.visible = false;
+      outerFuzzShells.push(shellMesh);
+    }
+    targetGroup.add(shellMesh);
+  });
+}
+
+function buildMannequinBust(mode: 'torso' | 'head' | 'none', widthScale: number, heightScale: number): THREE.Group {
+  const group = new THREE.Group();
+  if (mode === 'none') return group;
+
+  const linenMat = new THREE.MeshStandardMaterial({
+    map: createLinenMannequinTexture(),
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: '#AEB4BE',
+    metalness: 0.85,
+    roughness: 0.24,
+  });
+
+  if (mode === 'head') {
+    const pts = [
+      new THREE.Vector2(0.0, -0.56),
+      new THREE.Vector2(0.14, -0.56),
+      new THREE.Vector2(0.15, -0.34),
+      new THREE.Vector2(0.28, -0.18),
+      new THREE.Vector2(0.31, 0.05),
+      new THREE.Vector2(0.29, 0.24),
+      new THREE.Vector2(0.18, 0.38),
+      new THREE.Vector2(0.0, 0.42),
+    ];
+    const headGeo = new THREE.LatheGeometry(pts, 40);
+    const headMesh = new THREE.Mesh(headGeo, linenMat);
+    headMesh.receiveShadow = true;
+    headMesh.castShadow = true;
+    group.add(headMesh);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.04, 32), metalMat);
+    base.position.y = -0.58;
+    group.add(base);
+    return group;
+  }
+
+  // Maniquí sastre torso + cuello + tapa metálica superior (fiel a estudio 3D)
+  const wS = Math.max(0.76, Math.min(1.24, widthScale));
+  const hS = Math.max(0.76, Math.min(1.22, heightScale));
+
+  const torsoPts = [
+    new THREE.Vector2(0.0, -0.84 * hS),
+    new THREE.Vector2(0.33 * wS, -0.84 * hS),
+    new THREE.Vector2(0.345 * wS, -0.6 * hS),
+    new THREE.Vector2(0.32 * wS, -0.22 * hS),
+    new THREE.Vector2(0.382 * wS, 0.14 * hS),
+    new THREE.Vector2(0.375 * wS, 0.36 * hS),
+    new THREE.Vector2(0.255 * wS, 0.49 * hS),
+    new THREE.Vector2(0.152 * wS, 0.56 * hS),
+    new THREE.Vector2(0.146 * wS, 0.78 * hS),
+    new THREE.Vector2(0.0, 0.79 * hS),
+  ];
+  const bustGeo = new THREE.LatheGeometry(torsoPts, 48);
+  bustGeo.scale(1, 1, 0.54);
+  const bustMesh = new THREE.Mesh(bustGeo, linenMat);
+  bustMesh.receiveShadow = true;
+  bustMesh.castShadow = true;
+  group.add(bustMesh);
+
+  // Tapa metálica torneada en tope del cuello
+  const capGeo = new THREE.CylinderGeometry(0.15 * wS, 0.154 * wS, 0.045, 36);
+  capGeo.scale(1, 1, 0.62);
+  const capMesh = new THREE.Mesh(capGeo, metalMat);
+  capMesh.position.y = 0.8 * hS;
+  capMesh.castShadow = true;
+  group.add(capMesh);
+
+  return group;
+}
+
+function smoothstep01(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return c * c * (3 - 2 * c);
+}
+
+// Interpolación C2 continua sin quiebres ni costuras horizontales entre cuello, pecho, cintura y pretina
+function sampleSmoothCurve(v: number, pts: [number, number][]): number {
+  if (v <= pts[0][0]) return pts[0][1];
+  if (v >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [v0, y0] = pts[i];
+    const [v1, y1] = pts[i + 1];
+    if (v >= v0 && v <= v1) {
+      const t = (v - v0) / Math.max(1e-5, v1 - v0);
+      return y0 + (y1 - y0) * smoothstep01(t);
+    }
+  }
+  return pts[pts.length - 1][1];
+}
+
+interface TorsoParams {
+  type: string;
+  wScale: number;
+  hScale: number;
+  effW: number;
+  effH: number;
+  topY: number;
+  botY: number;
+  isVest: boolean;
+  isPoncho: boolean;
+  isCropped: boolean;
+  isBolero: boolean;
+  isTunic: boolean;
+  isOversized: boolean;
+  isOpen: boolean;
+  isV: boolean;
+  isBoat: boolean;
+  isPolo: boolean;
+}
+
+function getTorsoParams(type: string, wScale: number, hScale: number): TorsoParams {
+  const isVest = type === 'vest';
+  const isPoncho = type === 'poncho';
+  const isCropped = type === 'cropped';
+  const isBolero = type === 'bolero';
+  const isTunic = type === 'tunic';
+  const isOversized = type === 'oversized';
+  const isOpen = type === 'cardigan' || type === 'shawl' || isBolero;
+  const isV = type === 'vneck' || isOpen;
+  const isBoat = type === 'boatneck';
+  const isPolo = type === 'polo';
+  const effW = wScale * (isOversized ? 1.1 : isPoncho ? 1.48 : 1.0);
+  const effH = hScale;
+  const topY = 0.565 * effH;
+  const botY = isBolero
+    ? -0.1 * effH
+    : isCropped
+      ? -0.34 * effH
+      : isTunic
+        ? -0.78 * effH
+        : isPoncho
+          ? -0.56 * effH
+          : -0.585 * effH;
+  return {
+    type,
+    wScale,
+    hScale,
+    effW,
+    effH,
+    topY,
+    botY,
+    isVest,
+    isPoncho,
+    isCropped,
+    isBolero,
+    isTunic,
+    isOversized,
+    isOpen,
+    isV,
+    isBoat,
+    isPolo,
+  };
+}
+
+function mannequinRadiiAtY(y: number, wScale: number, hScale: number): { mRx: number; mRz: number } {
+  const wS = Math.max(0.76, Math.min(1.24, wScale));
+  const hS = Math.max(0.76, Math.min(1.22, hScale));
+  const segs: [number, number][] = [
+    [-0.84 * hS, 0.33 * wS],
+    [-0.6 * hS, 0.345 * wS],
+    [-0.22 * hS, 0.32 * wS],
+    [0.14 * hS, 0.382 * wS],
+    [0.36 * hS, 0.375 * wS],
+    [0.49 * hS, 0.255 * wS],
+    [0.56 * hS, 0.152 * wS],
+    [0.78 * hS, 0.146 * wS],
+  ];
+  let mRx = segs[0][1];
+  if (y <= segs[0][0]) mRx = segs[0][1];
+  else if (y >= segs[segs.length - 1][0]) mRx = segs[segs.length - 1][1];
+  else {
+    for (let i = 0; i < segs.length - 1; i++) {
+      const [y0, r0] = segs[i];
+      const [y1, r1] = segs[i + 1];
+      if (y >= y0 && y <= y1) {
+        const t = (y - y0) / Math.max(1e-5, y1 - y0);
+        mRx = r0 + (r1 - r0) * t;
+        break;
+      }
+    }
+  }
+  return { mRx, mRz: mRx * 0.54 };
+}
+
+function torsoDepthAtYNorm(yNorm: number, effW: number, isPoncho: boolean, isTunic: boolean): number {
+  if (isPoncho) return (0.2 + yNorm * 0.44) * effW;
+  const baseZ = sampleSmoothCurve(yNorm, [
+    [0.0, 0.142],
+    [0.1, 0.218],
+    [0.22, 0.276],
+    [0.38, 0.292],
+    [0.64, 0.268],
+    [0.89, isTunic ? 0.284 : 0.264],
+    [1.0, isTunic ? 0.274 : 0.242],
+  ]);
+  return baseZ * effW;
+}
+
+function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3 {
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+
+  let rx: number;
+  if (p.isPoncho) {
+    rx = (0.22 + v * 0.65) * p.effW;
+  } else {
+    const neckRx = p.isBoat ? 0.218 : 0.172;
+    const baseRx = sampleSmoothCurve(v, [
+      [0.0, neckRx],
+      [0.09, 0.292],
+      [0.18, 0.388],
+      [0.27, 0.424],
+      [0.42, 0.442],
+      [0.65, 0.418],
+      [0.89, p.isTunic ? 0.452 : 0.422],
+      [1.0, p.isTunic ? 0.436 : 0.398],
+    ]);
+    rx = baseRx * p.effW;
+  }
+
+  let yBase: number;
+  if (p.isPoncho) {
+    yBase = p.topY + (p.botY - p.topY) * v;
+  } else if (v <= 0.27) {
+    yBase = sampleSmoothCurve(v / 0.27, [
+      [0.0, p.topY],
+      [0.33, 0.488 * p.effH],
+      [0.67, 0.405 * p.effH],
+      [1.0, 0.295 * p.effH],
+    ]);
+  } else {
+    const shoulderY = 0.295 * p.effH;
+    const tBelow = (v - 0.27) / 0.73;
+    yBase = shoulderY + (p.botY - shoulderY) * tBelow;
+  }
+
+  let neckDrop = 0;
+  if (sinT > 0) {
+    if (p.isV) {
+      const vDepth = (p.isBolero ? 0.24 : p.isOpen ? 0.325 : 0.28) * p.effH;
+      const absCos = Math.abs(cosT);
+      const tV = (Math.hypot(absCos, 0.045) - 0.045) / (Math.hypot(1, 0.045) - 0.045);
+      neckDrop = vDepth * (1 - tV);
+    } else if (p.isPolo) {
+      neckDrop = 0.095 * p.effH * Math.pow(sinT, 1.6);
+    } else if (p.isBoat) {
+      neckDrop = 0.052 * p.effH * Math.pow(sinT, 1.35);
+    } else {
+      neckDrop = 0.082 * p.effH * Math.pow(sinT, 1.6);
+    }
+  } else {
+    neckDrop = 0.022 * p.effH * Math.pow(-sinT, 1.35);
+  }
+
+  const blendWeight = 1 - smoothstep01(v / 0.58);
+  let y = yBase - neckDrop * blendWeight;
+
+  const yAnatNorm = Math.max(0, Math.min(1, (p.topY - y) / Math.max(0.2, p.topY - -0.585 * p.effH)));
+  let rz = torsoDepthAtYNorm(p.isPoncho ? v : yAnatNorm, p.effW, p.isPoncho, p.isTunic);
+  if (!p.isPoncho && v > 0.9) {
+    rz *= 1 - smoothstep01((v - 0.9) / 0.1) * 0.06;
+  }
+
+  const midEnv = Math.sin(v * Math.PI) * Math.min(1, v / 0.18);
+  const absCos = Math.abs(cosT);
+  const lateralEnv = smoothstep01((absCos - 0.52) / 0.48);
+
+  // Leve abultamiento (blousing) cayendo naturalmente sobre la pretina inferior (v ~ 0.68..0.97)
+  let blouseRadial = 0;
+  if (!p.isPoncho && v > 0.68 && v < 0.975) {
+    const blouseT = (v - 0.68) / 0.295;
+    const blouseEnv = Math.sin(Math.max(0, Math.min(1, blouseT)) * Math.PI);
+    blouseRadial =
+      0.017 * p.effW * Math.pow(blouseEnv, 0.85) * (0.86 + 0.14 * Math.cos(theta * 2)) +
+      Math.sin(theta * 7 + v * 26) * 0.0038 * blouseEnv;
+    y -= 0.008 * p.effH * blouseEnv;
+  }
+
+  // Pliegues orgánicos en axilas (lateral superior) + ruido 3D FBM atenuado en torso
+  const armpitCrease =
+    !p.isPoncho && v > 0.22 && v < 0.52
+      ? Math.sin(y * 34 + sinT * 3.5) * 0.0046 * lateralEnv * Math.sin(((v - 0.22) / 0.3) * Math.PI)
+      : 0;
+  const approxX = -cosT * rx;
+  const approxZ = sinT * rz;
+  const fbmWave = fbm3D(approxX * 4.5, y * 5.8, approxZ * 4.5) * 0.0052 * midEnv;
+
+  const drapeWave = p.isPoncho
+    ? Math.sin(theta * 6) * 0.04 * v
+    : (Math.sin(theta * 6 + v * 2.2) * 0.0045 + Math.cos(theta * 3 - v * 3.1) * 0.003) * midEnv +
+      armpitCrease +
+      fbmWave;
+
+  let x = -cosT * (rx + drapeWave + blouseRadial);
+  let z = sinT * (rz + drapeWave * 0.65 + blouseRadial * 0.82);
+
+  // Garantiza holgura continua C∞ fuera del maniquí sin intersecciones ni picos en hombros
+  if (!p.isPoncho && y <= 0.578 * p.hScale) {
+    const { mRx, mRz } = mannequinRadiiAtY(y, p.wScale, p.hScale);
+    const d = Math.hypot(x / Math.max(0.05, mRx), z / Math.max(0.04, mRz));
+    if (d > 1e-4) {
+      const targetFloor = 1.13;
+      const k = 0.045;
+      const dSmooth = 0.5 * (d + targetFloor + Math.sqrt((d - targetFloor) * (d - targetFloor) + k * k));
+      if (dSmooth > d) {
+        const s = dSmooth / d;
+        x *= s;
+        z *= s;
+      }
+    }
+  }
+
+  return new THREE.Vector3(x, y, z);
+}
+
+function evalTorsoFrontZAtY(p: TorsoParams, yTarget: number): number {
+  const vApprox = Math.max(0, Math.min(1, (p.topY - yTarget) / Math.max(0.15, p.topY - p.botY)));
+  return evalTorsoPoint(p, Math.PI * 0.5, vApprox).z;
+}
+
+// Geometría paramétrica unificada de alta subdivisión con pliegues orgánicos y normales recalculadas
+function buildTorsoGeometry(p: TorsoParams): THREE.BufferGeometry {
+  const segU = 112;
+  const segV = 88;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const totalSpanY = Math.max(0.2, p.topY - p.botY);
+
+  for (let iv = 0; iv <= segV; iv++) {
+    const v = iv / segV;
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = iu / segU;
+      const theta = u * Math.PI * 2;
+      const pt = evalTorsoPoint(p, theta, v);
+      positions.push(pt.x, pt.y, pt.z);
+      // Coordenada V proporcional a altura real para mantener jacquard horizontal sin distorsión en escotes
+      const uvY = Math.max(0.002, Math.min(0.998, 1 - (p.topY - pt.y) / totalSpanY));
+      uvs.push(u, uvY);
+    }
+  }
+
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * (segU + 1) + iu;
+      const b = a + 1;
+      const c = (iv + 1) * (segU + 1) + iu;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Suelda normales en costura lateral u=0 / u=1 para iluminación continua perfecta
+  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  for (let iv = 0; iv <= segV; iv++) {
+    const i0 = iv * (segU + 1);
+    const iLast = i0 + segU;
+    const nx = normAttr.getX(i0) + normAttr.getX(iLast);
+    const ny = normAttr.getY(i0) + normAttr.getY(iLast);
+    const nz = normAttr.getZ(i0) + normAttr.getZ(iLast);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    normAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+    normAttr.setXYZ(iLast, nx / len, ny / len, nz / len);
+  }
+  normAttr.needsUpdate = true;
+  return geo;
+}
+
+// Banda plana biselada continua para cuellos en V y tapeta vertical sin deformaciones de escala ni z-fighting
+function buildContouredRibStrip(
+  points: THREE.Vector3[],
+  normals: THREE.Vector3[],
+  width: number,
+  thickness: number,
+  closed: boolean
+): THREE.BufferGeometry {
+  const n = points.length;
+  const hw = width * 0.5;
+  const hd = thickness * 0.5;
+  const profile: [number, number][] = [
+    [hw, 0],
+    [hw * 0.88, hd * 0.82],
+    [hw * 0.58, hd],
+    [-hw * 0.58, hd],
+    [-hw * 0.88, hd * 0.82],
+    [-hw, 0],
+    [-hw * 0.86, -hd * 0.86],
+    [hw * 0.86, -hd * 0.86],
+  ];
+  const pLen = profile.length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const ringCount = closed ? n + 1 : n;
+  let accumLen = 0;
+
+  for (let i = 0; i < ringCount; i++) {
+    const idx = i % n;
+    const prevIdx = closed ? (idx - 1 + n) % n : Math.max(0, idx - 1);
+    const nextIdx = closed ? (idx + 1) % n : Math.min(n - 1, idx + 1);
+
+    const P = points[idx];
+    if (i > 0) {
+      const PPrev = points[(i - 1) % n];
+      accumLen += P.distanceTo(PPrev);
+    }
+
+    const N = normals[idx].clone().normalize();
+    const T = points[nextIdx].clone().sub(points[prevIdx]);
+    if (T.lengthSq() < 1e-8) T.set(0, -1, 0);
+    T.normalize();
+    const W = new THREE.Vector3().crossVectors(N, T);
+    if (W.lengthSq() < 1e-8) W.set(1, 0, 0);
+    W.normalize();
+
+    const vCoord = accumLen * 1.9;
+    for (let k = 0; k <= pLen; k++) {
+      const [pw, pn] = profile[k % pLen];
+      const vx = P.x + W.x * pw + N.x * pn;
+      const vy = P.y + W.y * pw + N.y * pn;
+      const vz = P.z + W.z * pw + N.z * pn;
+      positions.push(vx, vy, vz);
+      uvs.push(k / pLen, vCoord);
+    }
+  }
+
+  for (let i = 0; i < ringCount - 1; i++) {
+    for (let k = 0; k < pLen; k++) {
+      const a = i * (pLen + 1) + k;
+      const b = a + 1;
+      const c = (i + 1) * (pLen + 1) + k;
+      const d = c + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildTubeSleeve(
+  side: -1 | 1,
+  wScale: number,
+  hScale: number,
+  isOversized: boolean
+): { sleeveGeo: THREE.BufferGeometry; cuffGeo: THREE.BufferGeometry } {
+  const effW = wScale * (isOversized ? 1.1 : 1.0);
+  const effH = hScale;
+  const rootX = side * 0.255 * effW;
+  const rootY = 0.308 * effH;
+  const shX = side * (isOversized ? 0.412 : 0.376) * effW;
+  const shY = 0.282 * effH;
+  const midX = side * (isOversized ? 0.61 : 0.555) * effW;
+  const midY = -0.02 * effH;
+  const endX = side * (isOversized ? 0.7 : 0.64) * effW;
+  const endY = -0.45 * effH;
+
+  // Curva con ligera flexión natural en hombro y antebrazo (aspecto textil relajado)
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(rootX, rootY, -0.018),
+    new THREE.Vector3(shX, shY, -0.022),
+    new THREE.Vector3(midX, midY, 0.018),
+    new THREE.Vector3(endX, endY, 0.068),
+  ]);
+
+  const cuffCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(endX, endY + 0.01, 0.068),
+    new THREE.Vector3(endX + side * 0.01, endY - 0.11, 0.075),
+  ]);
+
+  const makeTaperedTube = (c: THREE.CatmullRomCurve3, segs: number, rStart: number, rEnd: number, tuckCap: boolean) => {
+    const radSegs = tuckCap ? 44 : 24;
+    const frames = c.computeFrenetFrames(segs, false);
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const P = c.getPointAt(t);
+      const N = frames.normals[i];
+      const B = frames.binormals[i];
+      const capFactor = tuckCap && t < 0.08 ? 0.88 + smoothstep01(t / 0.08) * 0.12 : 1.0;
+
+      // Arrugas orgánicas en parte interna de axilas, codos y fruncido justo sobre los puños
+      const armpitEnv = tuckCap ? Math.exp(-Math.pow((t - 0.21) / 0.1, 2)) : 0;
+      const elbowEnv = tuckCap ? Math.exp(-Math.pow((t - 0.54) / 0.13, 2)) : 0;
+      const cuffEnv = tuckCap ? Math.exp(-Math.pow((t - 0.89) / 0.075, 2)) : 0;
+      const gravitySlack = tuckCap ? Math.sin(t * Math.PI) * 0.0065 : 0;
+
+      for (let j = 0; j <= radSegs; j++) {
+        const phi = (j / radSegs) * Math.PI * 2;
+        const sinP = Math.sin(phi);
+        const cosP = Math.cos(phi);
+        const innerSide = Math.max(0, -cosP * side);
+        const fbm = tuckCap ? fbm3D(P.x * 7.2 + cosP * 0.8, P.y * 8.4 + t * 2.5, P.z * 7.2 + sinP * 0.8) : 0;
+        const elbowWrinkle = Math.sin(t * Math.PI * 16 + fbm * 2.2) * 0.0068 * elbowEnv * (0.35 + innerSide * 0.85);
+        const armpitWrinkle = Math.sin(t * Math.PI * 14 - phi * 1.5) * 0.0052 * armpitEnv * (0.45 + innerSide * 0.75);
+        const cuffStack = (0.0065 + Math.sin(t * Math.PI * 24 + cosP * 0.8) * 0.0044) * cuffEnv;
+        const foldRipple = tuckCap ? elbowWrinkle + armpitWrinkle + cuffStack + fbm * 0.0032 : 0;
+
+        const rad = ((rStart + (rEnd - rStart) * t) * capFactor + foldRipple) * (1 - 0.055 * Math.abs(sinP));
+        const vx = P.x + rad * (cosP * N.x + sinP * B.x);
+        const vy = P.y + rad * (cosP * N.y + sinP * B.y) - gravitySlack * (1 - Math.abs(sinP) * 0.5);
+        const vz = P.z + rad * (cosP * N.z + sinP * B.z);
+        pos.push(vx, vy, vz);
+        uv.push(j / radSegs, 1 - t);
+      }
+    }
+
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < radSegs; j++) {
+        const a = i * (radSegs + 1) + j;
+        const b = a + 1;
+        const cI = (i + 1) * (radSegs + 1) + j;
+        const d = cI + 1;
+        idx.push(a, b, cI);
+        idx.push(b, d, cI);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+
+    // Suelda normales en la costura j=0 / j=radSegs de cada manga
+    const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
+    for (let i = 0; i <= segs; i++) {
+      const i0 = i * (radSegs + 1);
+      const iL = i0 + radSegs;
+      const nx = nAttr.getX(i0) + nAttr.getX(iL);
+      const ny = nAttr.getY(i0) + nAttr.getY(iL);
+      const nz = nAttr.getZ(i0) + nAttr.getZ(iL);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+      nAttr.setXYZ(iL, nx / len, ny / len, nz / len);
+    }
+    nAttr.needsUpdate = true;
+    return g;
+  };
+
+  const bicepR = isOversized ? 0.148 : 0.132;
+  const wristR = isOversized ? 0.104 : 0.092;
+  return {
+    sleeveGeo: makeTaperedTube(curve, 72, bicepR, wristR, true),
+    cuffGeo: makeTaperedTube(cuffCurve, 12, wristR * 0.96, wristR * 0.88, false),
+  };
+}
+
+function build3dButtons(
+  type: string,
+  effH: number,
+  btnHex: string,
+  vApexY: number,
+  botY: number,
+  surfaceFrontZAtY: (y: number) => number
+): THREE.Group {
+  const grp = new THREE.Group();
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: btnHex,
+    roughness: 0.36,
+    metalness: 0.08,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.3,
+  });
+  const threadMat = new THREE.MeshStandardMaterial({
+    color: shadeColor(btnHex, 42),
+    roughness: 0.8,
+  });
+
+  let ys: number[];
+  if (type === 'polo') {
+    ys = [0.36 * effH, 0.26 * effH, 0.16 * effH];
+  } else if (type === 'bolero') {
+    ys = [vApexY - 0.045 * effH];
+  } else {
+    const yTopBtn = vApexY - 0.072 * effH;
+    const yBotBtn = botY - 0.036;
+    ys = [0, 1, 2, 3, 4].map((i) => yTopBtn + ((yBotBtn - yTopBtn) * i) / 4);
+  }
+
+  const r = type === 'polo' ? 0.021 : 0.027;
+
+  ys.forEach((by) => {
+    // Centrado exactamente sobre la cara frontal de la tapeta (+0.0175 del torso)
+    const zPos = surfaceFrontZAtY(by) + 0.021;
+    const btnMesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, 0.015, 24), mat);
+    btnMesh.rotation.x = Math.PI * 0.5;
+    btnMesh.position.set(0, by, zPos);
+    btnMesh.castShadow = true;
+    grp.add(btnMesh);
+
+    const thread1 = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, 0.004, 0.018), threadMat);
+    thread1.rotation.z = 0.78;
+    thread1.position.set(0, by, zPos + 0.001);
+    const thread2 = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, 0.004, 0.018), threadMat);
+    thread2.rotation.z = -0.78;
+    thread2.position.set(0, by, zPos + 0.001);
+    grp.add(thread1, thread2);
+  });
+  return grp;
+}
+
+function build3dAccessories(
+  type: string,
+  torsoMat: THREE.MeshPhysicalMaterial,
+  ribMat: THREE.MeshPhysicalMaterial
+): THREE.Group {
+  const grp = new THREE.Group();
+  if (type === 'beanie') {
+    const cuffMeshMat = torsoMat; // Reutilizamos DoubleSide limpio en gorro/accesorios
+    void cuffMeshMat;
+    // Doblez acanalado ancho — puntos ordenados de ABAJO hacia ARRIBA para normales exteriores correctas en LatheGeometry
+    const brimPts = [
+      new THREE.Vector2(0.285, -0.21),
+      new THREE.Vector2(0.325, -0.21),
+      new THREE.Vector2(0.352, -0.175),
+      new THREE.Vector2(0.356, -0.095),
+      new THREE.Vector2(0.345, -0.025),
+      new THREE.Vector2(0.305, -0.015),
+    ];
+    const brimGeo = new THREE.LatheGeometry(brimPts, 56);
+    const brimMat = ribMat.clone();
+    brimMat.side = THREE.DoubleSide;
+    const brim = new THREE.Mesh(brimGeo, brimMat);
+    brim.castShadow = true;
+    grp.add(brim);
+
+    // Copa del gorro — puntos ordenados de ABAJO hacia ARRIBA (encima del maniquí r_max=0.31)
+    const crownPts = [
+      new THREE.Vector2(0.318, -0.09),
+      new THREE.Vector2(0.338, 0.02),
+      new THREE.Vector2(0.336, 0.14),
+      new THREE.Vector2(0.312, 0.25),
+      new THREE.Vector2(0.262, 0.345),
+      new THREE.Vector2(0.185, 0.415),
+      new THREE.Vector2(0.095, 0.455),
+      new THREE.Vector2(0.0, 0.468),
+    ];
+    const crownMat = torsoMat.clone();
+    crownMat.side = THREE.DoubleSide;
+    const crown = new THREE.Mesh(new THREE.LatheGeometry(crownPts, 56), crownMat);
+    crown.castShadow = true;
+    grp.add(crown);
+
+    // Pompón esponjoso compuesto por mechones 3D
+    const pomGrp = new THREE.Group();
+    pomGrp.position.y = 0.52;
+    const basePom = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 24), ribMat);
+    basePom.castShadow = true;
+    pomGrp.add(basePom);
+    for (let i = 0; i < 22; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 22);
+      const th = Math.PI * (1 + Math.sqrt(5)) * i;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), ribMat);
+      puff.position.set(
+        0.08 * Math.sin(phi) * Math.cos(th),
+        0.08 * Math.cos(phi),
+        0.08 * Math.sin(phi) * Math.sin(th)
+      );
+      pomGrp.add(puff);
+    }
+    grp.add(pomGrp);
+  } else if (type === 'mittens') {
+    [-1, 1].forEach((side) => {
+      const mGrp = new THREE.Group();
+      mGrp.position.set(side * 0.34, 0, 0);
+      mGrp.rotation.z = side * -0.06;
+
+      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.38, 12, 28), torsoMat);
+      palm.scale.set(1, 1, 0.55);
+      palm.position.y = 0.1;
+      palm.castShadow = true;
+      mGrp.add(palm);
+
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.16, 8, 20), torsoMat);
+      thumb.scale.set(1, 1, 0.72);
+      thumb.position.set(-side * 0.18, -0.02, 0.03);
+      thumb.rotation.z = side * 0.65;
+      thumb.castShadow = true;
+      mGrp.add(thumb);
+
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.16, 0.22, 28), ribMat);
+      cuff.scale.set(1, 1, 0.62);
+      cuff.position.y = -0.26;
+      cuff.castShadow = true;
+      mGrp.add(cuff);
+
+      grp.add(mGrp);
+    });
+  } else {
+    // Par de calcetines 3D
+    [-1, 1].forEach((side) => {
+      const sGrp = new THREE.Group();
+      sGrp.position.set(side * 0.35, 0.06, 0);
+
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.62, 28), torsoMat);
+      leg.position.y = 0.14;
+      leg.castShadow = true;
+      sGrp.add(leg);
+
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.148, 0.16, 28), ribMat);
+      cuff.position.y = 0.49;
+      cuff.castShadow = true;
+      sGrp.add(cuff);
+
+      const footCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.14, 0),
+        new THREE.Vector3(side * 0.05, -0.26, 0.16),
+        new THREE.Vector3(side * 0.08, -0.28, 0.42),
+      ]);
+      const foot = new THREE.Mesh(new THREE.TubeGeometry(footCurve, 20, 0.13, 24, false), torsoMat);
+      foot.castShadow = true;
+      sGrp.add(foot);
+
+      const heel = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 20), ribMat);
+      heel.position.set(0, -0.22, -0.05);
+      sGrp.add(heel);
+
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.128, 20, 20), ribMat);
+      toe.position.set(side * 0.08, -0.28, 0.44);
+      sGrp.add(toe);
+
+      grp.add(sGrp);
+    });
+  }
+  return grp;
+}
+
+export function rebuild3dGarment() {
+  if (!isInitialized || !garmentRoot || !mannequinGroup || !scene) return;
+
+  outerFuzzShells = [];
+  disposeGroup(garmentRoot);
+  disposeGroup(mannequinGroup);
+
+  const pbr = build3dGarmentTextures();
+  const yarnProf = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
+  const gaugeBump = state.gauge === 'chunky' ? 0.088 : state.gauge === 'fine' ? 0.042 : 0.068;
+  const bumpScale = state.realisticTexture ? gaugeBump * (0.45 + (state.yarnLook / 100) * 0.75) : 0.005;
+  const fuzzRatio = Math.max(0.1, (state.yarnFuzz ?? yarnProf.fuzz) / 100);
+  const sheenColor = new THREE.Color(shadeColor(state.zones.body, 38));
+
+  const swapTex = (prev: THREE.CanvasTexture | null, canvas: HTMLCanvasElement, srgb: boolean, repX = 1, repY = 1) => {
+    prev?.dispose();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repX, repY);
+    tex.channel = 0;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  currentTorsoAlbedoTex = swapTex(currentTorsoAlbedoTex, pbr.torsoAlbedo, true);
+  currentTorsoBumpTex = swapTex(currentTorsoBumpTex, pbr.torsoBump, false);
+  currentTorsoNormalTex = swapTex(currentTorsoNormalTex, pbr.torsoNormal, false);
+  currentTorsoRoughTex = swapTex(currentTorsoRoughTex, pbr.torsoRoughness, false);
+  currentTorsoAoTex = swapTex(currentTorsoAoTex, pbr.torsoAo, false);
+  currentSleeveAlbedoTex = swapTex(currentSleeveAlbedoTex, pbr.sleeveAlbedo, true);
+  currentSleeveBumpTex = swapTex(currentSleeveBumpTex, pbr.sleeveBump, false);
+  currentSleeveNormalTex = swapTex(currentSleeveNormalTex, pbr.sleeveNormal, false);
+  currentSleeveAoTex = swapTex(currentSleeveAoTex, pbr.sleeveAo, false);
+  currentRibAlbedoTex = swapTex(currentRibAlbedoTex, pbr.ribAlbedo, true, 3, 1);
+  currentRibBumpTex = swapTex(currentRibBumpTex, pbr.ribBump, false, 3, 1);
+  currentRibNormalTex = swapTex(currentRibNormalTex, pbr.ribNormal, false, 3, 1);
+  currentRibAoTex = swapTex(currentRibAoTex, pbr.ribAo, false, 3, 1);
+
+  const normPower = state.realisticTexture ? 1.45 + (state.yarnLook / 100) * 0.75 : 0.25;
+  const torsoMat = new THREE.MeshPhysicalMaterial({
+    map: currentTorsoAlbedoTex,
+    normalMap: currentTorsoNormalTex,
+    normalScale: new THREE.Vector2(normPower, normPower),
+    bumpMap: currentTorsoBumpTex,
+    bumpScale,
+    aoMap: currentTorsoAoTex,
+    aoMapIntensity: 0.92,
+    roughnessMap: currentTorsoRoughTex,
+    roughness: 0.95,
+    metalness: 0.0,
+    specularIntensity: 0.05,
+    sheen: fuzzRatio * 0.68,
+    sheenRoughness: 0.88,
+    sheenColor,
+  });
+
+  const sleeveMat = new THREE.MeshPhysicalMaterial({
+    map: currentSleeveAlbedoTex,
+    normalMap: currentSleeveNormalTex,
+    normalScale: new THREE.Vector2(normPower, normPower),
+    bumpMap: currentSleeveBumpTex,
+    bumpScale,
+    aoMap: currentSleeveAoTex,
+    aoMapIntensity: 0.92,
+    roughness: 0.95,
+    metalness: 0.0,
+    specularIntensity: 0.05,
+    sheen: fuzzRatio * 0.68,
+    sheenRoughness: 0.88,
+    sheenColor: new THREE.Color(shadeColor(state.sleevesSameAsBody ? state.zones.body : state.zones.sleeves, 32)),
+  });
+
+  const ribMat = new THREE.MeshPhysicalMaterial({
+    map: currentRibAlbedoTex,
+    normalMap: currentRibNormalTex,
+    normalScale: new THREE.Vector2(normPower * 1.15, normPower * 1.15),
+    bumpMap: currentRibBumpTex,
+    bumpScale: bumpScale * 1.05,
+    aoMap: currentRibAoTex,
+    aoMapIntensity: 0.9,
+    roughness: 0.94,
+    metalness: 0.0,
+    specularIntensity: 0.06,
+    sheen: fuzzRatio * 0.58,
+    sheenRoughness: 0.88,
+    sheenColor: new THREE.Color(shadeColor(state.zones.rib, 30)),
+  });
+
+  const type = state.sweaterType;
+  const wScale = Math.max(0.75, Math.min(1.25, (state.measurements.widthCm || 52) / 52));
+  const hScale = Math.max(0.75, Math.min(1.25, (state.measurements.lengthCm || 65) / 65));
+
+  if (type === 'beanie' || type === 'mittens' || type === 'socks') {
+    const builtBust = buildMannequinBust(type === 'beanie' ? 'head' : 'none', 1, 1);
+    while (builtBust.children.length) mannequinGroup.add(builtBust.children[0]);
+    const acc = build3dAccessories(type, torsoMat, ribMat);
+    garmentRoot.add(acc);
+    return;
+  }
+
+  const builtBust = buildMannequinBust('torso', wScale, hScale);
+  while (builtBust.children.length) mannequinGroup.add(builtBust.children[0]);
+
+  const torsoP = getTorsoParams(type, wScale, hScale);
+  const { isOversized, isPoncho, isVest, isV, effW, effH, botY } = torsoP;
+  const hasSleeves = !isVest && !isPoncho;
+
+  // 1. Torso 3D + 3 capas concéntricas de pelusa de lana (Shell Texturing)
+  const torsoGeo = buildTorsoGeometry(torsoP);
+  const torsoMesh = new THREE.Mesh(torsoGeo, torsoMat);
+  torsoMesh.castShadow = true;
+  torsoMesh.receiveShadow = true;
+  garmentRoot.add(torsoMesh);
+  addFurShellLayers(torsoGeo, currentTorsoAlbedoTex, fuzzRatio, 5, 5, garmentRoot);
+
+  // 2. Pretina acanalada inferior con radio biselado amplio para envolver al torso sin muescas en esquinas
+  const seamLeft = evalTorsoPoint(torsoP, Math.PI, 0.94);
+  const seamFront = evalTorsoPoint(torsoP, Math.PI * 0.5, 0.94);
+  const rxJoin = Math.abs(seamLeft.x);
+  const rzJoin = Math.abs(seamFront.z);
+  const { mRx: hipMRx, mRz: hipMRz } = mannequinRadiiAtY(botY, wScale, hScale);
+  const hemTopRx = rxJoin + 0.018 * effW;
+  const hemBotRx = Math.max(rxJoin - 0.004 * effW, hipMRx * 1.15);
+  const hemTopRz = rzJoin + 0.017 * effW;
+  const hemBotRz = Math.max(rzJoin - 0.002 * effW, hipMRz * 1.16);
+
+  if (!isPoncho) {
+    const hemPts = [
+      new THREE.Vector2(Math.max(0.1, hemBotRx - 0.024), botY - 0.088),
+      new THREE.Vector2(hemBotRx, botY - 0.08),
+      new THREE.Vector2(hemTopRx * 0.996, botY - 0.022),
+      new THREE.Vector2(hemTopRx, botY + 0.018),
+      new THREE.Vector2(Math.max(0.1, hemTopRx - 0.022), botY + 0.032),
+    ];
+    const hemGeo = new THREE.LatheGeometry(hemPts, 64);
+    hemGeo.scale(1, 1, hemTopRz / Math.max(0.1, hemTopRx));
+    const hemMesh = new THREE.Mesh(hemGeo, ribMat);
+    hemMesh.castShadow = true;
+    hemMesh.receiveShadow = true;
+    garmentRoot.add(hemMesh);
+  }
+
+  const surfaceFrontZAtY = (y: number): number => {
+    const torsoZ = evalTorsoFrontZAtY(torsoP, y);
+    if (isPoncho || y > botY + 0.032) return torsoZ;
+    const tHem = Math.max(0, Math.min(1, (botY + 0.032 - y) / 0.12));
+    const hemZ = hemTopRz + (hemBotRz - hemTopRz) * tHem;
+    return Math.max(torsoZ, hemZ);
+  };
+
+  // 3. Cuellos 3D y banda continua de ribbing
+  const neckY = torsoP.topY;
+  const vApexPt = evalTorsoPoint(torsoP, Math.PI * 0.5, 0);
+  const bandWidth = (type === 'shawl' ? 0.088 : 0.066) * Math.min(1.12, effW);
+  const bandThickness = 0.017;
+
+  if (type === 'turtleneck' || type === 'halfzip') {
+    const hNeck = type === 'turtleneck' ? 0.24 : 0.19;
+    const tnPts = [
+      new THREE.Vector2(0.158 * effW, 0),
+      new THREE.Vector2(0.192 * effW, 0.02),
+      new THREE.Vector2(0.178 * effW, hNeck * 0.6),
+      new THREE.Vector2(0.195 * effW, hNeck * 0.92),
+      new THREE.Vector2(0.164 * effW, hNeck),
+      new THREE.Vector2(0.148 * effW, hNeck * 0.55),
+    ];
+    const tnGeo = new THREE.LatheGeometry(tnPts, 44);
+    tnGeo.scale(1, 1, 0.76);
+    const tnMesh = new THREE.Mesh(tnGeo, ribMat);
+    tnMesh.position.y = neckY - 0.02;
+    tnMesh.castShadow = true;
+    garmentRoot.add(tnMesh);
+
+    if (type === 'halfzip') {
+      const zipTrack = new THREE.Mesh(
+        new THREE.BoxGeometry(0.022, 0.34 * effH, 0.025),
+        new THREE.MeshStandardMaterial({ color: state.zones.buttons, metalness: 0.75, roughness: 0.3 })
+      );
+      zipTrack.position.set(0, neckY - 0.12, surfaceFrontZAtY(neckY - 0.18) + 0.008);
+      garmentRoot.add(zipTrack);
+    }
+  } else if (type === 'hoodie') {
+    const hoodCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, neckY + 0.02, -0.04),
+      new THREE.Vector3(0, neckY + 0.28, -0.11),
+      new THREE.Vector3(0, neckY + 0.36, 0.02),
+    ]);
+    const hoodGeo = new THREE.TubeGeometry(hoodCurve, 18, 0.21 * effW, 24, false);
+    hoodGeo.scale(1.06, 1.0, 0.85);
+    const hoodMesh = new THREE.Mesh(hoodGeo, torsoMat);
+    hoodMesh.castShadow = true;
+    garmentRoot.add(hoodMesh);
+
+    const pocketGeo = new THREE.BoxGeometry(0.46 * effW, 0.24 * effH, 0.08, 4, 4, 2);
+    const pocketMesh = new THREE.Mesh(pocketGeo, torsoMat);
+    pocketMesh.position.set(0, -0.34 * effH, 0.22 * effW);
+    pocketMesh.castShadow = true;
+    garmentRoot.add(pocketMesh);
+
+    const cordMat = new THREE.MeshStandardMaterial({ color: state.zones.buttons, roughness: 0.7 });
+    [-0.055, 0.055].forEach((cx) => {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.28, 10), cordMat);
+      cord.position.set(cx, neckY - 0.18, surfaceFrontZAtY(neckY - 0.18) + 0.015);
+      cord.castShadow = true;
+      garmentRoot?.add(cord);
+    });
+  } else if (isV) {
+    // Banda en V plana continua alrededor del cuello y sobre el pecho (+0.009m en Z/normales para nunca enterrarse)
+    const collarSegs = 96;
+    const vPts: THREE.Vector3[] = [];
+    const vNorms: THREE.Vector3[] = [];
+    for (let k = 0; k < collarSegs; k++) {
+      const theta = (k / collarSegs) * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const edgePt = evalTorsoPoint(torsoP, theta, 0);
+      const N =
+        sinT >= 0
+          ? new THREE.Vector3(-cosT * 0.32 * (1 - sinT), 0.12 + 0.24 * (1 - sinT), 0.52 + 0.48 * sinT).normalize()
+          : new THREE.Vector3(-cosT * 0.52, 0.56, sinT * 0.74).normalize();
+      edgePt.addScaledVector(N, 0.009);
+      vPts.push(edgePt);
+      vNorms.push(N);
+    }
+    const collarGeo = buildContouredRibStrip(vPts, vNorms, bandWidth, bandThickness, true);
+    const collarMesh = new THREE.Mesh(collarGeo, ribMat);
+    collarMesh.castShadow = true;
+    collarMesh.receiveShadow = true;
+    garmentRoot.add(collarMesh);
+  } else {
+    // Cuello redondo / Bote / Polo abrazando la base exacta del escote
+    const collarSegs = 72;
+    const cPts: THREE.Vector3[] = [];
+    for (let k = 0; k < collarSegs; k++) {
+      const theta = (k / collarSegs) * Math.PI * 2;
+      const sinT = Math.sin(theta);
+      const pt = evalTorsoPoint(torsoP, theta, 0);
+      pt.y += sinT >= 0 ? 0.01 : 0.014;
+      pt.z += sinT * 0.004;
+      cPts.push(pt);
+    }
+    const collarCurve = new THREE.CatmullRomCurve3(cPts, true);
+    const collarGeo = new THREE.TubeGeometry(collarCurve, 72, 0.038, 16, true);
+    const collarMesh = new THREE.Mesh(collarGeo, ribMat);
+    collarMesh.castShadow = true;
+    collarMesh.receiveShadow = true;
+    garmentRoot.add(collarMesh);
+  }
+
+  // 4. Tapeta central plana continua desde el vértice de la "V" hasta fundirse con la pretina inferior
+  if (type === 'cardigan' || type === 'shawl') {
+    const plSteps = 26;
+    const yStartPl = vApexPt.y + 0.018;
+    const yEndPl = botY - 0.084;
+    const plPts: THREE.Vector3[] = [];
+    const plNorms: THREE.Vector3[] = [];
+    for (let i = 0; i <= plSteps; i++) {
+      const py = yStartPl + ((yEndPl - yStartPl) * i) / plSteps;
+      const pz = surfaceFrontZAtY(py) + 0.009;
+      plPts.push(new THREE.Vector3(0, py, pz));
+      plNorms.push(new THREE.Vector3(0, 0.06, 1).normalize());
+    }
+    const plGeo = buildContouredRibStrip(plPts, plNorms, bandWidth, bandThickness, false);
+    const plMesh = new THREE.Mesh(plGeo, ribMat);
+    plMesh.castShadow = true;
+    plMesh.receiveShadow = true;
+    garmentRoot.add(plMesh);
+  } else if (type === 'polo') {
+    const poloPts: THREE.Vector3[] = [];
+    const poloNorms: THREE.Vector3[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const py = neckY - 0.06 - 0.028 * effH * i;
+      poloPts.push(new THREE.Vector3(0, py, surfaceFrontZAtY(py) + 0.009));
+      poloNorms.push(new THREE.Vector3(0, 0.06, 1).normalize());
+    }
+    const poloGeo = buildContouredRibStrip(poloPts, poloNorms, bandWidth * 0.9, bandThickness, false);
+    const plMesh = new THREE.Mesh(poloGeo, ribMat);
+    plMesh.castShadow = true;
+    garmentRoot.add(plMesh);
+  }
+
+  if (type === 'cardigan' || type === 'shawl' || type === 'polo' || type === 'bolero') {
+    garmentRoot.add(build3dButtons(type, effH, state.zones.buttons, vApexPt.y, botY, surfaceFrontZAtY));
+  }
+
+  // 5. Flecos 3D en Poncho
+  if (isPoncho) {
+    const botY = -0.62 * effH;
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const fx = Math.cos(ang) * (0.86 * effW);
+      const fz = Math.sin(ang) * (0.62 * effW);
+      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.005, 0.14, 8), ribMat);
+      tassel.position.set(fx, botY - 0.07, fz);
+      garmentRoot.add(tassel);
+    }
+  }
+
+  // 6. Mangas esculpidas + pelusa Shell Texturing y puños ceñidos
+  if (hasSleeves) {
+    ([-1, 1] as const).forEach((side) => {
+      const { sleeveGeo, cuffGeo } = buildTubeSleeve(side, wScale, hScale, isOversized);
+      const sMesh = new THREE.Mesh(sleeveGeo, sleeveMat);
+      const cMesh = new THREE.Mesh(cuffGeo, ribMat);
+      sMesh.castShadow = true;
+      sMesh.receiveShadow = true;
+      cMesh.castShadow = true;
+      cMesh.receiveShadow = true;
+      garmentRoot?.add(sMesh, cMesh);
+      if (garmentRoot && currentSleeveAlbedoTex) {
+        addFurShellLayers(sleeveGeo, currentSleeveAlbedoTex, fuzzRatio, 3.5, 4.5, garmentRoot);
+      }
+    });
+  }
+}
+
+export function init3dGarmentViewport(container: HTMLElement): boolean {
+  containerEl = container;
+  if (isInitialized) {
+    rebuild3dGarment();
+    return webglSupported;
+  }
+
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  } catch {
+    webglSupported = false;
+    return false;
+  }
+
+  const initPr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.9;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(initPr);
+
+  const w = Math.max(320, container.clientWidth || 620);
+  const h = Math.max(320, container.clientHeight || 480);
+  renderer.setSize(w, h);
+  renderer.domElement.className = 'w-full h-full block outline-none';
+  container.innerHTML = '';
+  container.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+
+  // IBL físico sutil para evitar lavado blanco sobre tejido claro y dar contraste real
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const roomEnv = new RoomEnvironment();
+  scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
+  scene.environmentIntensity = 0.16;
+  roomEnv.dispose();
+  pmrem.dispose();
+
+  // Cámara teleobjetivo de estudio (FOV 32) alejada proporcionalmente sin distorsión gran angular
+  camera = new THREE.PerspectiveCamera(32, w / h, 0.1, 30);
+  camera.position.set(0, 0.06, 3.3);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.minDistance = 1.65;
+  controls.maxDistance = 5.0;
+  controls.minPolarAngle = Math.PI * 0.2;
+  controls.maxPolarAngle = Math.PI * 0.78;
+  controls.target.set(0, 0.01, 0);
+  controls.update();
+
+  // Fondo de estudio fotográfico #2f3338 -> #181a1d en 360°
+  backdropTex = createBackdropTexture(true);
+  scene.background = backdropTex;
+
+  // Iluminación lateral a 45° para sombras reales de volumen en costado y bajo mangas
+  keyLight = new THREE.DirectionalLight(0xfff1dc, 1.92);
+  keyLight.position.set(-3.1, 2.35, 1.85);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.near = 0.5;
+  keyLight.shadow.camera.far = 10;
+  keyLight.shadow.camera.left = -1.6;
+  keyLight.shadow.camera.right = 1.6;
+  keyLight.shadow.camera.top = 1.6;
+  keyLight.shadow.camera.bottom = -1.6;
+  keyLight.shadow.bias = -0.0004;
+  keyLight.shadow.normalBias = 0.015;
+  scene.add(keyLight);
+
+  hemiLight = new THREE.HemisphereLight(0xcdd8eb, 0x101319, 0.24);
+  scene.add(hemiLight);
+
+  rimLight = new THREE.DirectionalLight(0xdce6fa, 1.15);
+  rimLight.position.set(2.5, 1.25, -2.0);
+  scene.add(rimLight);
+
+  mannequinGroup = new THREE.Group();
+  garmentRoot = new THREE.Group();
+  scene.add(mannequinGroup, garmentRoot);
+
+  // Cadena EffectComposer: RenderPass -> WoolSSAOPass (DepthTexture) -> OutputPass (ACESFilmic)
+  const rw = Math.max(1, Math.round(w * initPr));
+  const rh = Math.max(1, Math.round(h * initPr));
+  const rtDepth = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
+  const composerTarget = new THREE.WebGLRenderTarget(rw, rh, {
+    type: THREE.HalfFloatType,
+    depthBuffer: true,
+    depthTexture: rtDepth,
+  });
+  composer = new EffectComposer(renderer, composerTarget);
+  composer.setPixelRatio(initPr);
+  composer.setSize(w, h);
+  composer.renderTarget2.depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
+
+  composer.addPass(new RenderPass(scene, camera));
+  woolSsaoPass = new WoolSSAOPass(camera, rw, rh);
+  composer.addPass(woolSsaoPass);
+  composer.addPass(new OutputPass());
+
+  isInitialized = true;
+  rebuild3dGarment();
+
+  resizeObs = new ResizeObserver(() => {
+    if (!renderer || !camera || !containerEl) return;
+    const nw = Math.max(240, containerEl.clientWidth);
+    const nh = Math.max(240, containerEl.clientHeight);
+    const curPr = renderer.getPixelRatio();
+    camera.aspect = nw / nh;
+    camera.updateProjectionMatrix();
+    renderer.setSize(nw, nh);
+    composer?.setSize(nw, nh);
+    woolSsaoPass?.setSize(Math.round(nw * curPr), Math.round(nh * curPr));
+  });
+  resizeObs.observe(container);
+
+  const animate = () => {
+    rafId = requestAnimationFrame(animate);
+    if (document.hidden || state.sweaterViewMode !== '3d' || state.layout === 'editor' || state.layout === 'swatch') {
+      return;
+    }
+    const rawDt = clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
+
+    // Control adaptativo automático de FPS: si baja de 40 FPS limita pixelRatio a 1.5 y pelusa a 2 capas
+    if (!fpsDowngraded && rawDt > 0 && rawDt < 0.25) {
+      fpsAccum += rawDt;
+      fpsFrames += 1;
+      if (fpsFrames >= 24) {
+        const avgFps = fpsFrames / Math.max(0.01, fpsAccum);
+        if (avgFps < 40 && renderer && composer && containerEl) {
+          fpsDowngraded = true;
+          const cappedPr = Math.min(window.devicePixelRatio || 1, 1.5);
+          renderer.setPixelRatio(cappedPr);
+          composer.setPixelRatio(cappedPr);
+          const cw = Math.max(240, containerEl.clientWidth);
+          const ch = Math.max(240, containerEl.clientHeight);
+          composer.setSize(cw, ch);
+          woolSsaoPass?.setSize(Math.round(cw * cappedPr), Math.round(ch * cappedPr));
+          outerFuzzShells.forEach((m) => {
+            m.visible = false;
+          });
+        }
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+    }
+
+    if (state.autoRotate3D && garmentRoot && mannequinGroup) {
+      garmentRoot.rotation.y += dt * 0.45;
+      mannequinGroup.rotation.y = garmentRoot.rotation.y;
+    }
+    controls?.update();
+    if (composer) {
+      composer.render(dt);
+    } else if (renderer && scene && camera) {
+      renderer.render(scene, camera);
+    }
+  };
+  animate();
+
+  return true;
+}
+
+export function reset3dCamera() {
+  if (!camera || !controls || !garmentRoot || !mannequinGroup) return;
+  garmentRoot.rotation.y = 0;
+  mannequinGroup.rotation.y = 0;
+  camera.position.set(0, 0.06, 3.3);
+  controls.target.set(0, 0.01, 0);
+  controls.update();
+}
+
+export function sync3dBackdropTheme() {
+  if (!scene) return;
+  backdropTex?.dispose();
+  backdropTex = createBackdropTexture(true);
+  scene.background = backdropTex;
+}
+
+export function render3dSnapshotDataUrl(): string | null {
+  if (!renderer || !scene || !camera) return null;
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+}
+
+export function dispose3dEngine() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  resizeObs?.disconnect();
+  if (garmentRoot) disposeGroup(garmentRoot);
+  if (mannequinGroup) disposeGroup(mannequinGroup);
+  outerFuzzShells = [];
+  currentTorsoAlbedoTex?.dispose();
+  currentTorsoBumpTex?.dispose();
+  currentTorsoNormalTex?.dispose();
+  currentTorsoRoughTex?.dispose();
+  currentTorsoAoTex?.dispose();
+  currentSleeveAlbedoTex?.dispose();
+  currentSleeveBumpTex?.dispose();
+  currentSleeveNormalTex?.dispose();
+  currentSleeveAoTex?.dispose();
+  currentRibAlbedoTex?.dispose();
+  currentRibBumpTex?.dispose();
+  currentRibNormalTex?.dispose();
+  currentRibAoTex?.dispose();
+  furAlphaCache.forEach((arr) => arr.forEach((t) => t.dispose()));
+  furAlphaCache.clear();
+  furAlphaTexs.forEach((t) => t.dispose());
+  furAlphaTexs = [];
+  mannequinLinenTex?.dispose();
+  backdropTex?.dispose();
+  woolSsaoPass?.dispose();
+  composer?.dispose();
+  renderer?.dispose();
+  isInitialized = false;
+}

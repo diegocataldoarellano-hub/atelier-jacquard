@@ -1,8 +1,9 @@
-import { ACCESSORY_TYPES, ALL_GARMENT_TYPES, PLACEMENTS, SIZE_PRESETS, SWEATER_TYPES } from '../data/sweaters';
+import { ACCESSORY_TYPES, ALL_GARMENT_TYPES, GAUGE_SPECS, PLACEMENTS, SIZE_PRESETS, SWEATER_TYPES, YARN_TYPE_PROFILES } from '../data/sweaters';
 import { TEMPLATES } from '../data/templates';
 import { PRESET_PALETTES, TEMPLATE_THUMB_PALETTE, YARN_FAMILIES } from '../data/yarns';
 import { matchCommercialYarn } from '../engine/color';
 import { computeYarnProportionsAndWeights, suggestKnittingTechnique } from '../engine/knittingEngine';
+import { getYarnSpoolSvg } from '../engine/knitTextureStudio';
 import { invalidateRenderCaches, pushEditorHistory, state, syncActiveVariantSnapshot } from '../state/store';
 import { getGarmentIconSvg, getPlacementIconSvg } from './icons';
 import { showToast } from './toast';
@@ -112,10 +113,16 @@ export function buildSizePresetsUI(onUpdate: () => void) {
     const active = state.sizePreset === sz.id;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = sz.label;
-    btn.className = `px-2 py-1 rounded-lg border text-[10px] font-bold transition ${
-      active ? 'bg-indigoYarn text-white border-indigoYarn' : 'bg-white text-charcoal border-sand hover:border-indigoYarn/60'
+    btn.title = `${sz.label}: ${sz.widthCm}×${sz.lengthCm} cm · Manga ${sz.sleeveCm} cm · ${sz.fitNote}`;
+    btn.className = `px-2.5 py-1.5 rounded-xl border transition flex flex-col items-center min-w-[46px] ${
+      active
+        ? 'bg-indigoYarn text-white border-indigoYarn shadow-sm'
+        : 'bg-white text-charcoal border-sand hover:border-indigoYarn/60'
     }`;
+    btn.innerHTML = `
+      <span class="text-[11px] font-bold leading-none">${sz.label}</span>
+      <span class="text-[9px] mt-0.5 opacity-80 leading-none">${sz.widthCm}×${sz.lengthCm}</span>
+    `;
     btn.addEventListener('click', () => {
       state.sizePreset = sz.id;
       state.measurements.widthCm = sz.widthCm;
@@ -145,6 +152,14 @@ export function syncMeasuresInputs() {
     badge.textContent = preset
       ? `${preset.label} · ${state.measurements.widthCm}×${state.measurements.lengthCm} cm`
       : `${state.measurements.widthCm}×${state.measurements.lengthCm} cm`;
+  }
+
+  const anatomy = document.getElementById('size-anatomy-summary');
+  if (anatomy) {
+    const shoulder = preset ? preset.shoulderCm : Math.round(state.measurements.widthCm * 0.82);
+    const sleeve = preset ? preset.sleeveCm : Math.round(state.measurements.lengthCm * 0.94);
+    const fitNote = preset ? preset.fitNote : 'Medidas personalizadas';
+    anatomy.innerHTML = `<span>Hombros: <strong>${shoulder} cm</strong></span><span>Manga: <strong>${sleeve} cm</strong></span><span>${fitNote}</span>`;
   }
 }
 
@@ -229,6 +244,12 @@ export function updateMeasuresAndFitUI() {
 
   const stsEl = document.getElementById('measure-total-stitches');
   if (stsEl) stsEl.textContent = `${totalSts} pts × ${totalRows} filas`;
+
+  const piecesDims = document.getElementById('pattern-pieces-dims');
+  if (piecesDims) {
+    const pLabel = SIZE_PRESETS.find((s) => s.id === state.sizePreset)?.label || 'A medida';
+    piecesDims.textContent = `Talla ${pLabel} (${widthCm}×${lengthCm} cm) · ${totalSts} pts × ${totalRows} filas`;
+  }
 
   const fitEl = document.getElementById('measure-jacquard-fit');
   const snapBtn = document.getElementById('btn-snap-width-multiple');
@@ -320,12 +341,13 @@ export function buildJacquardSlotsUI(onUpdate: () => void) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.title = `${labelText}: ${hex}`;
-    btn.className = `flex flex-col items-center gap-1 p-1.5 rounded-xl border transition ${
-      active ? 'bg-terracotta/10 border-terracotta ring-2 ring-terracotta/25' : 'bg-linen/60 border-sand hover:border-terracotta/50'
+    btn.className = `flex flex-col items-center gap-0.5 p-1.5 rounded-xl border transition ${
+      active ? 'bg-terracotta/15 border-terracotta ring-2 ring-terracotta/30' : 'bg-linen/70 border-sand hover:border-terracotta/50'
     }`;
     btn.innerHTML = `
-      <span class="w-6 h-6 rounded-full border border-black/20 shadow-inner" style="background:${hex}"></span>
-      <span class="text-[9px] font-semibold text-charcoal leading-none truncate max-w-full">${labelText}</span>
+      <span class="block leading-none">${getYarnSpoolSvg(hex)}</span>
+      <span class="text-[9px] font-bold text-charcoal leading-none truncate max-w-full">${labelText}</span>
+      <span class="text-[8px] font-mono text-muted leading-none">${hex.toUpperCase()}</span>
     `;
     btn.addEventListener('click', () => {
       state.activeJqSlot = idx;
@@ -412,6 +434,144 @@ export function buildSwatchUI(applyColorToActiveSlot: (hex: string) => void) {
       'w-full aspect-square rounded-full border-2 border-white shadow-sm ring-1 ring-black/15 hover:scale-110 transition';
     btn.style.backgroundColor = hex;
     btn.addEventListener('click', () => applyColorToActiveSlot(hex));
+    grid.appendChild(btn);
+  });
+}
+
+export function syncYarnPhysicsInputs() {
+  const fuzzEl = document.getElementById('slider-yarn-fuzz') as HTMLInputElement | null;
+  const twistEl = document.getElementById('slider-yarn-twist') as HTMLInputElement | null;
+  const tensEl = document.getElementById('slider-yarn-tension') as HTMLInputElement | null;
+  if (fuzzEl) fuzzEl.value = String(state.yarnFuzz);
+  if (twistEl) twistEl.value = String(state.yarnTwist);
+  if (tensEl) tensEl.value = String(state.yarnTension);
+
+  const fLbl = document.getElementById('yarn-fuzz-label');
+  const tLbl = document.getElementById('yarn-twist-label');
+  const tenLbl = document.getElementById('yarn-tension-label');
+  if (fLbl) fLbl.textContent = `${state.yarnFuzz}%`;
+  if (tLbl) tLbl.textContent = `${state.yarnTwist}%`;
+  if (tenLbl) tenLbl.textContent = `${state.yarnTension.toFixed(1)} N`;
+
+  const yp = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
+  const gBadge = document.getElementById('garment-yarn-badge');
+  if (gBadge) gBadge.textContent = `${yp.name} (${yp.gaugeLabel})`;
+  const hudSpec = document.getElementById('hud-3d-spec-badge');
+  if (hudSpec) hudSpec.textContent = `SIMULADOR 3D · ${yp.name.toUpperCase()} (${yp.gaugeLabel.toUpperCase()})`;
+
+  document.querySelectorAll<HTMLInputElement>('input[name="jacquard-backing"]').forEach((r) => {
+    r.checked = r.value === state.jacquardBacking;
+  });
+}
+
+export function buildYarnTypesUI(onUpdate: () => void) {
+  const grid = document.getElementById('yarn-type-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  Object.values(YARN_TYPE_PROFILES).forEach((yp) => {
+    const active = state.yarnType === yp.id;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = `${yp.name} — ${yp.desc} (${yp.plyLabel})`;
+    btn.className = `p-2 rounded-xl border text-left transition flex flex-col gap-0.5 ${
+      active
+        ? 'bg-terracotta/15 border-terracotta ring-2 ring-terracotta/25'
+        : 'bg-white border-sand hover:border-terracotta/50'
+    }`;
+    btn.innerHTML = `
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[10.5px] font-bold text-charcoal truncate">${yp.name}</span>
+        <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-linen text-terracotta border border-sand shrink-0">${yp.needleMm}</span>
+      </div>
+      <div class="text-[9px] text-muted truncate">${yp.gaugeLabel} · ${yp.plyLabel}</div>
+    `;
+    btn.addEventListener('click', () => {
+      state.yarnType = yp.id;
+      state.yarnFuzz = yp.fuzz;
+      state.yarnTwist = yp.twist;
+      state.gauge = yp.gauge;
+      const spec = GAUGE_SPECS[yp.gauge];
+      state.measurements.stsPer10 = yp.stsPer10;
+      state.measurements.rowsPer10 = yp.rowsPer10;
+
+      const gLbl = document.getElementById('gauge-label');
+      if (gLbl) gLbl.textContent = `${yp.gaugeLabel} (${spec.needleMm})`;
+      document.querySelectorAll<HTMLButtonElement>('.gauge-btn').forEach((b) => {
+        const gAct = b.dataset.gauge === yp.gauge;
+        b.classList.toggle('bg-terracotta', gAct);
+        b.classList.toggle('text-white', gAct);
+        b.classList.toggle('border-terracotta', gAct);
+        b.classList.toggle('bg-white', !gAct);
+        b.classList.toggle('text-charcoal', !gAct);
+        b.classList.toggle('border-sand', !gAct);
+      });
+
+      invalidateRenderCaches(true, true);
+      syncMeasuresInputs();
+      syncYarnPhysicsInputs();
+      buildYarnTypesUI(onUpdate);
+      onUpdate();
+      showToast(`Hilado seleccionado: ${yp.name} (${yp.gaugeLabel})`);
+    });
+    grid.appendChild(btn);
+  });
+  syncYarnPhysicsInputs();
+}
+
+export function buildColorwaysUI(onUpdate: () => void) {
+  const grid = document.getElementById('colorways-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  const letters = ['A', 'B', 'C', 'D'];
+  PRESET_PALETTES.slice(0, 4).forEach((pal, i) => {
+    const active = pal.body.toLowerCase() === state.zones.body.toLowerCase() && pal.jq[1]?.toLowerCase() === state.jqColors[1]?.toLowerCase();
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `p-2 rounded-xl border transition text-left flex items-center gap-2 ${
+      active ? 'bg-indigoYarn/15 border-indigoYarn ring-2 ring-indigoYarn/25' : 'bg-white border-sand hover:border-indigoYarn/50'
+    }`;
+    const c0 = pal.body;
+    const c1 = pal.jq[1] || '#2B3F5C';
+    const c2 = pal.jq[2] || '#C2593F';
+    const cRib = pal.rib || pal.body;
+    btn.innerHTML = `
+      <svg viewBox="0 0 36 36" class="w-9 h-9 shrink-0 rounded-lg border border-black/15 bg-black/20 p-0.5">
+        <path d="M11 6l3 2a4 4 0 008 0l3-2 7 4-3 7-2-1v14H9V16l-2 1-3-7 7-4z" fill="${c0}" stroke="rgba(255,255,255,0.28)" stroke-width="1.1"/>
+        <rect x="10" y="13" width="16" height="4.5" rx="1" fill="${c1}"/>
+        <rect x="12" y="18.5" width="12" height="2.8" rx="1" fill="${c2}"/>
+        <rect x="9" y="27.5" width="18" height="2.5" rx="0.8" fill="${cRib}"/>
+      </svg>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1">
+          <span class="px-1.5 py-0.2 rounded bg-linen border border-sand text-[9px] font-bold text-charcoal">${letters[i]}</span>
+          <span class="text-[10px] font-bold text-charcoal truncate">${pal.name}</span>
+        </div>
+        <div class="flex items-center gap-1 mt-1">
+          ${pal.jq.slice(0, 4).map((h) => `<span class="w-2.5 h-2.5 rounded-full border border-black/20" style="background:${h}"></span>`).join('')}
+        </div>
+      </div>
+    `;
+    btn.addEventListener('click', () => {
+      state.zones.body = pal.body;
+      if (state.sleevesSameAsBody) state.zones.sleeves = pal.body;
+      state.zones.rib = pal.rib;
+      state.jqColors = [...pal.jq];
+      if (state.activeJqSlot >= state.jqColors.length) state.activeJqSlot = 1;
+      state.activeBrushHex = state.jqColors[state.activeJqSlot];
+      const picker = document.getElementById('custom-yarn-picker') as HTMLInputElement | null;
+      if (picker) picker.value = state.activeBrushHex;
+      invalidateRenderCaches(false, true);
+      syncActiveVariantSnapshot();
+      syncZoneInputs();
+      updateActiveBrushUI();
+      buildJacquardSlotsUI(onUpdate);
+      buildColorwaysUI(onUpdate);
+      buildTemplateGallery(onUpdate);
+      onUpdate();
+      showToast(`Colorway ${letters[i]} aplicado: ${pal.name}`);
+    });
     grid.appendChild(btn);
   });
 }
@@ -659,6 +819,11 @@ export function updateYarnProportionsUI() {
 
   if (totalSummary) {
     totalSummary.textContent = `Total est.: ~${stats.totalGrams} g · ${stats.totalMeters} m`;
+  }
+  const yarnWeightEl = document.getElementById('yarn-weight-summary');
+  if (yarnWeightEl) {
+    const yp = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
+    yarnWeightEl.textContent = `~${stats.totalGrams}g · ${yp.gaugeLabel}`;
   }
   if (techBadge) {
     const sug = suggestKnittingTechnique();

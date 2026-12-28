@@ -3,15 +3,19 @@ import './styles/main.css';
 import { GAUGE_SPECS, SIZE_PRESETS } from './data/sweaters';
 import { paintCellWithBrush, paintLineBresenham, renderEditorCanvas } from './engine/editorEngine';
 import { exportChartCsv, exportSweaterPng, exportTechnicalChartPng, renderPrintableSheet } from './engine/exporter';
+import { init3dGarmentViewport, rebuild3dGarment, reset3dCamera, sync3dBackdropTheme } from './engine/garment3dEngine';
 import { hitTestMotif, hitTestSweater, type GarmentGeometry } from './engine/garmentGeometry';
 import { renderSwatchRepeatCanvas, renderSweaterCanvas } from './engine/garmentRenderer';
+import { renderPatternPiecesCanvas } from './engine/knitTextureStudio';
+import { renderMacroStitch3d } from './engine/macroStitch3dEngine';
 import { invalidateRenderCaches, pushEditorHistory, state, syncActiveVariantSnapshot } from './state/store';
 import { loadRulerCalibration, restoreLastProjectIfAny, saveProjectToDb } from './state/storage';
-import type { GaugeId, LayoutMode } from './types/atelier';
+import type { GaugeId, JacquardBackingMode, LayoutMode } from './types/atelier';
 import { runImageProcessingPipeline, setupEditorAndBgUI } from './ui/editorUI';
 import { setupKnittingModeUI } from './ui/knittingModeUI';
 import { setupNvidiaStudioUI } from './ui/nvidiaStudioUI';
 import {
+  buildColorwaysUI,
   buildGarmentTypesUI,
   buildJacquardSlotsUI,
   buildPlacementUI,
@@ -19,8 +23,10 @@ import {
   buildSizePresetsUI,
   buildSwatchUI,
   buildTemplateGallery,
+  buildYarnTypesUI,
   loadTemplateById,
   syncMeasuresInputs,
+  syncYarnPhysicsInputs,
   syncZoneInputs,
   updateActiveBrushUI,
   updateFreeMotifControlsUI,
@@ -37,6 +43,66 @@ import { setupWindowManagerUI } from './ui/windowManager';
 const sweaterCanvas = document.getElementById('sweater-canvas') as HTMLCanvasElement;
 const editorCanvas = document.getElementById('editor-canvas') as HTMLCanvasElement;
 const swatchRepeatCanvas = document.getElementById('swatch-repeat-canvas') as HTMLCanvasElement;
+const macroStitchCanvas = document.getElementById('macro-stitch-canvas') as HTMLCanvasElement | null;
+const patternPiecesCanvas = document.getElementById('pattern-pieces-canvas') as HTMLCanvasElement | null;
+
+let hasWebGlStudio = false;
+let showPatternPiecesStrip = true;
+
+function syncStudioThemeUI() {
+  document.body.classList.toggle('studio-dark', state.studioDarkMode);
+  const icon = document.getElementById('studio-theme-icon');
+  if (icon) icon.textContent = state.studioDarkMode ? '☀️' : '🌙';
+  sync3dBackdropTheme();
+}
+
+function syncViewModeUI() {
+  const is3d = state.sweaterViewMode === '3d' && hasWebGlStudio;
+  document.getElementById('sweater-3d-wrapper')?.classList.toggle('hidden', !is3d);
+  document.getElementById('sweater-2d-wrapper')?.classList.toggle('hidden', is3d);
+
+  const btn3d = document.getElementById('btn-view-3d');
+  const btn2d = document.getElementById('btn-view-2d');
+  if (btn3d) {
+    btn3d.classList.toggle('bg-terracotta', is3d);
+    btn3d.classList.toggle('text-white', is3d);
+    btn3d.classList.toggle('shadow-sm', is3d);
+    btn3d.classList.toggle('text-muted', !is3d);
+  }
+  if (btn2d) {
+    btn2d.classList.toggle('bg-indigoYarn', !is3d);
+    btn2d.classList.toggle('text-white', !is3d);
+    btn2d.classList.toggle('shadow-sm', !is3d);
+    btn2d.classList.toggle('text-muted', is3d);
+  }
+
+  document.getElementById('btn-3d-rotate')?.classList.toggle('hidden', !is3d);
+  document.getElementById('btn-3d-reset')?.classList.toggle('hidden', !is3d);
+  document.getElementById('btn-toggle-macro')?.classList.toggle('hidden', !is3d);
+  document.getElementById('macro-stitch-card')?.classList.toggle('hidden', !is3d || !state.showMacroStitch);
+  document.getElementById('pattern-pieces-card')?.classList.toggle('hidden', !showPatternPiecesStrip);
+
+  const rotBtn = document.getElementById('btn-3d-rotate');
+  if (rotBtn) {
+    rotBtn.classList.toggle('bg-terracotta', state.autoRotate3D);
+    rotBtn.classList.toggle('text-white', state.autoRotate3D);
+    rotBtn.classList.toggle('border-terracotta', state.autoRotate3D);
+  }
+}
+
+function renderGarmentPreview() {
+  if (state.sweaterViewMode === '3d' && hasWebGlStudio) {
+    rebuild3dGarment();
+  } else {
+    renderSweaterCanvas(sweaterCanvas);
+  }
+  if (macroStitchCanvas && state.showMacroStitch && state.sweaterViewMode === '3d') {
+    renderMacroStitch3d(macroStitchCanvas);
+  }
+  if (patternPiecesCanvas && showPatternPiecesStrip) {
+    renderPatternPiecesCanvas(patternPiecesCanvas);
+  }
+}
 
 let autosaveTimer: number | null = null;
 function scheduleAutosave() {
@@ -47,7 +113,17 @@ function scheduleAutosave() {
 }
 
 function renderAll() {
-  renderSweaterCanvas(sweaterCanvas);
+  if (state.sweaterViewMode === '3d' && hasWebGlStudio) {
+    rebuild3dGarment();
+  } else {
+    renderSweaterCanvas(sweaterCanvas);
+  }
+  if (macroStitchCanvas && state.showMacroStitch && state.sweaterViewMode === '3d') {
+    renderMacroStitch3d(macroStitchCanvas);
+  }
+  if (patternPiecesCanvas && showPatternPiecesStrip) {
+    renderPatternPiecesCanvas(patternPiecesCanvas);
+  }
   renderEditorCanvas(editorCanvas);
   if (state.layout === 'swatch') {
     renderSwatchRepeatCanvas(swatchRepeatCanvas);
@@ -244,12 +320,20 @@ function setupMainEventListeners() {
   // Grosor de lana + Yarn-look + Repeats X/Y
   const applyGaugeUI = (gaugeId: GaugeId) => {
     state.gauge = gaugeId;
+    if (gaugeId === 'fine' && state.yarnType !== 'cotton_12gg') {
+      state.yarnType = 'cotton_12gg';
+    } else if (gaugeId === 'medium' && state.yarnType !== 'merino_7gg' && state.yarnType !== 'highland_8gg') {
+      state.yarnType = 'merino_7gg';
+    } else if (gaugeId === 'chunky' && state.yarnType !== 'rustic_3gg' && state.yarnType !== 'alpaca_5gg' && state.yarnType !== 'mohair_6gg') {
+      state.yarnType = 'rustic_3gg';
+    }
     const spec = GAUGE_SPECS[gaugeId];
     state.measurements.stsPer10 = spec.stsPer10;
     state.measurements.rowsPer10 = spec.rowsPer10;
     document.getElementById('gauge-label')!.textContent = spec.label;
     invalidateRenderCaches(true, true);
     syncMeasuresInputs();
+    buildYarnTypesUI(renderAll);
     document.querySelectorAll<HTMLButtonElement>('.gauge-btn').forEach((b) => {
       const active = b.dataset.gauge === gaugeId;
       b.classList.toggle('bg-terracotta', active);
@@ -264,6 +348,89 @@ function setupMainEventListeners() {
 
   document.querySelectorAll<HTMLButtonElement>('.gauge-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyGaugeUI((btn.dataset.gauge as GaugeId) || 'medium'));
+  });
+
+  // Controles de Vista 3D / 2D, Tema Estudio, Micro 3D, Piezas y Física de Lanas
+  document.getElementById('btn-toggle-studio-theme')?.addEventListener('click', () => {
+    state.studioDarkMode = !state.studioDarkMode;
+    syncStudioThemeUI();
+    showToast(state.studioDarkMode ? 'Estudio Oscuro Pro activado' : 'Estudio Claro Atelier activado');
+  });
+
+  document.getElementById('btn-view-3d')?.addEventListener('click', () => {
+    if (!hasWebGlStudio) {
+      showToast('WebGL no disponible en este navegador, usando vista 2D');
+      return;
+    }
+    state.sweaterViewMode = '3d';
+    syncViewModeUI();
+    renderAll();
+  });
+
+  document.getElementById('btn-view-2d')?.addEventListener('click', () => {
+    state.sweaterViewMode = '2d';
+    syncViewModeUI();
+    renderAll();
+  });
+
+  document.getElementById('btn-3d-rotate')?.addEventListener('click', () => {
+    state.autoRotate3D = !state.autoRotate3D;
+    syncViewModeUI();
+  });
+
+  document.getElementById('btn-3d-reset')?.addEventListener('click', () => {
+    reset3dCamera();
+  });
+
+  const toggleMacroView = (force?: boolean) => {
+    state.showMacroStitch = force ?? !state.showMacroStitch;
+    syncViewModeUI();
+    if (state.showMacroStitch && macroStitchCanvas) {
+      renderMacroStitch3d(macroStitchCanvas);
+    }
+  };
+  document.getElementById('btn-toggle-macro')?.addEventListener('click', () => toggleMacroView());
+  document.getElementById('btn-close-macro-card')?.addEventListener('click', () => toggleMacroView(false));
+
+  const togglePiecesStrip = (force?: boolean) => {
+    showPatternPiecesStrip = force ?? !showPatternPiecesStrip;
+    syncViewModeUI();
+    if (showPatternPiecesStrip && patternPiecesCanvas) {
+      renderPatternPiecesCanvas(patternPiecesCanvas);
+    }
+  };
+  document.getElementById('btn-toggle-pieces')?.addEventListener('click', () => togglePiecesStrip());
+  document.getElementById('btn-close-pieces-card')?.addEventListener('click', () => togglePiecesStrip(false));
+  document.getElementById('btn-show-pieces-from-size')?.addEventListener('click', () => {
+    togglePiecesStrip(true);
+    document.getElementById('pattern-pieces-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  document.getElementById('slider-yarn-fuzz')?.addEventListener('input', (e) => {
+    state.yarnFuzz = parseInt((e.target as HTMLInputElement).value, 10) || 0;
+    syncYarnPhysicsInputs();
+    renderAll();
+  });
+
+  document.getElementById('slider-yarn-twist')?.addEventListener('input', (e) => {
+    state.yarnTwist = parseInt((e.target as HTMLInputElement).value, 10) || 50;
+    syncYarnPhysicsInputs();
+    invalidateRenderCaches(false, true);
+    renderAll();
+  });
+
+  document.getElementById('slider-yarn-tension')?.addEventListener('input', (e) => {
+    state.yarnTension = parseFloat((e.target as HTMLInputElement).value) || 1.2;
+    syncYarnPhysicsInputs();
+    renderAll();
+  });
+
+  document.querySelectorAll<HTMLInputElement>('input[name="jacquard-backing"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      state.jacquardBacking = (radio.value as JacquardBackingMode) || 'fair_isle';
+      renderAll();
+    });
   });
 
   document.getElementById('slider-yarn-look')?.addEventListener('input', (e) => {
@@ -326,7 +493,7 @@ function setupMainEventListeners() {
 
   document.getElementById('toggle-measure-guides')?.addEventListener('change', (e) => {
     state.showMeasureGuides = (e.target as HTMLInputElement).checked;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
   });
 
   document.getElementById('btn-snap-width-multiple')?.addEventListener('click', (e) => {
@@ -356,7 +523,7 @@ function setupMainEventListeners() {
       if (!pr) return;
       state.motifPos.x = pr.x;
       state.motifPos.y = pr.y;
-      renderSweaterCanvas(sweaterCanvas);
+      renderGarmentPreview();
       updateFreeMotifControlsUI();
       updateMeasuresAndFitUI();
     });
@@ -364,32 +531,32 @@ function setupMainEventListeners() {
 
   document.getElementById('motif-x-slider')?.addEventListener('input', (e) => {
     state.motifPos.x = (parseFloat((e.target as HTMLInputElement).value) || 0) / 100;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateFreeMotifControlsUI();
     updateMeasuresAndFitUI();
   });
   document.getElementById('motif-y-slider')?.addEventListener('input', (e) => {
     state.motifPos.y = (parseFloat((e.target as HTMLInputElement).value) || 0) / 100;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateFreeMotifControlsUI();
     updateMeasuresAndFitUI();
   });
   document.getElementById('motif-width-cm-slider')?.addEventListener('input', (e) => {
     state.motifPos.matchGauge = false;
     state.motifPos.widthCm = parseFloat((e.target as HTMLInputElement).value) || 14.5;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateFreeMotifControlsUI();
     updateMeasuresAndFitUI();
   });
   document.getElementById('toggle-motif-match-gauge')?.addEventListener('change', (e) => {
     state.motifPos.matchGauge = (e.target as HTMLInputElement).checked;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateFreeMotifControlsUI();
     updateMeasuresAndFitUI();
   });
   document.getElementById('toggle-motif-sleeves')?.addEventListener('change', (e) => {
     state.motifPos.allowOnSleeves = (e.target as HTMLInputElement).checked;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateMeasuresAndFitUI();
   });
   document.getElementById('toggle-motif-transparent')?.addEventListener('change', (e) => {
@@ -425,7 +592,7 @@ function setupMainEventListeners() {
   });
   document.getElementById('toggle-cuff-band')?.addEventListener('change', (e) => {
     state.cuffBandMatch = (e.target as HTMLInputElement).checked;
-    renderSweaterCanvas(sweaterCanvas);
+    renderGarmentPreview();
     updateYarnProportionsUI();
   });
 
@@ -737,13 +904,26 @@ async function initApp() {
   updateSweaterMetaUI();
   buildGarmentTypesUI(renderAll);
   buildPlacementUI(renderAll);
+  buildYarnTypesUI(renderAll);
+  buildColorwaysUI(renderAll);
   buildJacquardSlotsUI(renderAll);
   buildSwatchUI(applyColorToActiveSlot);
   buildPresetPalettesUI(renderAll);
   buildTemplateGallery(renderAll);
   syncZoneInputs();
+  syncYarnPhysicsInputs();
   updateActiveBrushUI();
   updateFreeMotifControlsUI();
+
+  const stage3dEl = document.getElementById('sweater-3d-stage');
+  if (stage3dEl) {
+    hasWebGlStudio = init3dGarmentViewport(stage3dEl);
+  }
+  if (!hasWebGlStudio) {
+    state.sweaterViewMode = '2d';
+  }
+  syncStudioThemeUI();
+  syncViewModeUI();
   setLayoutMode('sweater');
 }
 

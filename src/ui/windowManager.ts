@@ -68,6 +68,7 @@ export function setupWindowManagerUI() {
   // Botones directos dentro del panel Foto / Editor / canvas para saltar entre ventanas
   document.getElementById('btn-goto-bg-win')?.addEventListener('click', () => setActiveToolWindow('bg'));
   document.getElementById('btn-goto-ai-win')?.addEventListener('click', () => setActiveToolWindow('ai'));
+  document.getElementById('btn-goto-yarns-win')?.addEventListener('click', () => setActiveToolWindow('yarns'));
   document.getElementById('btn-quick-open-photo')?.addEventListener('click', () => setActiveToolWindow('photo'));
   document.getElementById('btn-quick-open-bg')?.addEventListener('click', () => setActiveToolWindow('bg'));
   document.getElementById('btn-quick-open-ai')?.addEventListener('click', () => setActiveToolWindow('ai'));

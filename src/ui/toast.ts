@@ -3,7 +3,7 @@ export function showToast(message: string) {
   if (!container) return;
   const toast = document.createElement('div');
   toast.className =
-    'bg-charcoal text-cream text-xs font-semibold px-3.5 py-2 rounded-xl shadow-lg border border-white/10 transition-all duration-300 opacity-0 translate-y-2';
+    'bg-[#1D2432] text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-xl border border-white/20 transition-all duration-300 opacity-0 translate-y-2';
   toast.textContent = message;
   container.appendChild(toast);
   requestAnimationFrame(() => {

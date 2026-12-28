@@ -2,16 +2,138 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --c-linen: 246 242 235;
+  --c-cream: 253 251 247;
+  --c-sand: 230 223 211;
+  --c-terracotta: 194 89 63;
+  --c-terracotta-dark: 163 70 47;
+  --c-indigo: 54 73 102;
+  --c-indigo-dark: 39 55 79;
+  --c-charcoal: 43 41 39;
+  --c-muted: 109 104 97;
+}
+
+body.studio-dark {
+  color-scheme: dark;
+  --c-linen: 20 23 30;
+  --c-cream: 29 34 44;
+  --c-sand: 49 56 72;
+  --c-terracotta: 224 111 81;
+  --c-terracotta-dark: 194 89 63;
+  --c-indigo: 92 133 194;
+  --c-indigo-dark: 66 101 153;
+  --c-charcoal: 240 243 249;
+  --c-muted: 154 164 182;
+}
+
 @layer base {
   body {
-    background-color: #F6F2EB;
-    color: #2B2927;
+    background-color: rgb(var(--c-linen));
+    color: rgb(var(--c-charcoal));
+    transition: background-color 180ms ease, color 180ms ease;
   }
 }
 
 .studio-backdrop {
   background-color: #FAF7F2;
   background-image: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4EFE6 100%);
+}
+
+.studio-3d-stage {
+  background-color: #1A1F28;
+  background-image: radial-gradient(circle at 50% 36%, #2F3645 0%, #1E242E 58%, #13171E 100%);
+}
+
+body.studio-dark .studio-backdrop {
+  background-color: #12151C;
+  background-image: radial-gradient(circle at 50% 38%, #2E3544 0%, #1B202A 58%, #0E1117 100%);
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-white,
+body.studio-dark #app-shell .bg-white {
+  background-color: #252B37;
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-white\/90,
+body.studio-dark #app-shell .bg-white\/90 {
+  background-color: rgba(37, 43, 55, 0.92);
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-white\/95,
+body.studio-dark #app-shell .bg-white\/95 {
+  background-color: rgba(32, 38, 49, 0.96);
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-white\/70,
+body.studio-dark :not(#print-sheet-container) .bg-white\/80 {
+  background-color: #1D232E;
+}
+
+body.studio-dark button.bg-charcoal {
+  background-color: #343C4F;
+  color: #FFFFFF;
+  border-color: #49546E;
+}
+
+body.studio-dark #app-shell .bg-stone-50,
+body.studio-dark #app-shell .bg-slate-50 {
+  background-color: #1E2430;
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-amber-50,
+body.studio-dark :not(#print-sheet-container) .bg-amber-50\/80,
+body.studio-dark :not(#print-sheet-container) .bg-amber-50\/90 {
+  background-color: rgba(120, 74, 24, 0.28);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+body.studio-dark :not(#print-sheet-container) .text-amber-950,
+body.studio-dark :not(#print-sheet-container) .text-amber-900,
+body.studio-dark :not(#print-sheet-container) .text-amber-800 {
+  color: #FDE68A;
+}
+
+body.studio-dark :not(#print-sheet-container) .text-amber-700 {
+  color: #FBBF24;
+}
+
+body.studio-dark :not(#print-sheet-container) .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+
+body.studio-dark :not(#print-sheet-container) .text-emerald-800 {
+  color: #6EE7B7;
+}
+
+body.studio-dark :not(#print-sheet-container) input:not([type='color']):not([type='range']):not([type='checkbox']):not([type='radio']),
+body.studio-dark :not(#print-sheet-container) select,
+body.studio-dark :not(#print-sheet-container) textarea {
+  background-color: #191E28;
+  color: #F0F3F9;
+  border-color: rgb(var(--c-sand));
+}
+
+.layout-btn.active {
+  background-color: rgb(var(--c-cream));
+  color: rgb(var(--c-charcoal));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+body.studio-dark .layout-btn.active {
+  background-color: #2B3242;
+  color: #FFFFFF;
+}
+
+body.studio-dark .layout-btn:not(.active) {
+  color: #9AA4B6;
+}
+
+body.studio-dark ::-webkit-scrollbar-thumb {
+  background: #3A4357;
+}
+body.studio-dark ::-webkit-scrollbar-thumb:hover {
+  background: #4F5B75;
 }
 
 ::-webkit-scrollbar {

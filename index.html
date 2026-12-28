@@ -65,6 +65,9 @@
 
         <!-- Acciones Modales + Tutorial Pro -->
         <div class="flex items-center gap-1.5">
+          <button type="button" id="btn-toggle-studio-theme" title="Cambiar fondo Estudio Oscuro / Claro" class="p-2 rounded-xl bg-white hover:bg-linen border border-sand text-xs font-semibold transition" aria-label="Cambiar tema de estudio">
+            <span id="studio-theme-icon">☀️</span>
+          </button>
           <button type="button" id="btn-open-tutorial" title="Tutorial Interactivo Pro herramienta por herramienta" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition inline-flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5 text-amber-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
             <span class="hidden sm:inline">Tutorial</span>
@@ -176,6 +179,10 @@
                 <span class="flex justify-between"><span>Realismo de Tejido (Yarn-Look)</span><strong id="yarn-look-label" class="text-charcoal">80%</strong></span>
                 <input id="slider-yarn-look" type="range" min="0" max="100" step="2" value="80" class="accent-terracotta w-full">
               </label>
+              <div class="pt-1 border-t border-sand/70 flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-muted">Hilado activo: <strong id="garment-yarn-badge" class="text-charcoal">Merino 3-Cabos 7GG</strong></span>
+                <button type="button" id="btn-goto-yarns-win" class="px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta font-bold text-[10.5px]">Cambiar lana</button>
+              </div>
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
                 <label class="flex items-center gap-1.5 cursor-pointer font-medium">
                   <input type="checkbox" id="toggle-texture" checked class="accent-terracotta w-4 h-4 rounded">
@@ -224,13 +231,21 @@
                 <input type="checkbox" id="toggle-measure-guides" checked class="accent-terracotta w-4 h-4 rounded">
                 <span>Mostrar cotas en cm</span>
               </label>
-              <button type="button" id="btn-toggle-ruler-overlay" class="px-2.5 py-1 rounded-lg bg-indigoYarn/10 text-indigoYarn font-bold text-xs hover:bg-indigoYarn/20">📏 Regla 1:1</button>
+              <div class="flex items-center gap-1">
+                <button type="button" id="btn-show-pieces-from-size" class="px-2 py-1 rounded-lg bg-terracotta/15 text-terracotta font-bold text-[11px] hover:bg-terracotta/25">✂️ Piezas</button>
+                <button type="button" id="btn-toggle-ruler-overlay" class="px-2.5 py-1 rounded-lg bg-indigoYarn/10 text-indigoYarn font-bold text-xs hover:bg-indigoYarn/20">📏 Regla 1:1</button>
+              </div>
             </div>
 
             <div id="measure-calc-box" class="bg-linen border border-sand rounded-xl p-3 space-y-1.5">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-muted">Cálculo del Frente:</span>
                 <span id="measure-total-stitches" class="font-bold text-charcoal">114 pts × 182 filas</span>
+              </div>
+              <div id="size-anatomy-summary" class="text-[10.5px] font-medium text-muted flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>Hombros: 43 cm</span>
+                <span>Manga: 62 cm</span>
+                <span>Corte clásico tejido</span>
               </div>
               <p id="measure-jacquard-fit" class="text-[11px] text-muted leading-snug"></p>
               <button type="button" id="btn-snap-width-multiple" class="hidden w-full mt-1 px-3 py-1.5 rounded-xl bg-indigoYarn hover:bg-indigoYarn-dark text-white text-xs font-bold transition">
@@ -257,6 +272,46 @@
 
           <!-- VENTANA 4: LANAS, ZONAS Y MATCH COMERCIAL -->
           <div data-tool-win="yarns" class="hidden space-y-3">
+            <!-- Tipo de Hilado & Física de Fibra -->
+            <div class="space-y-2 pb-2.5 border-b border-sand">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[11px] font-bold uppercase tracking-wider text-muted">Tipo de Lana y Física</h3>
+                <span id="yarn-weight-summary" class="text-[10.5px] font-bold text-terracotta">~540g · 7GG</span>
+              </div>
+              <div id="yarn-type-grid" class="grid grid-cols-2 gap-1.5"></div>
+              <div class="bg-white/90 border border-sand rounded-xl p-2.5 space-y-1.5">
+                <label class="flex flex-col gap-0.5 text-[10.5px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>Pelusa / Halo (Fuzz)</span><strong id="yarn-fuzz-label" class="text-charcoal">34%</strong></span>
+                  <input id="slider-yarn-fuzz" type="range" min="0" max="100" step="2" value="34" class="accent-terracotta w-full">
+                </label>
+                <label class="flex flex-col gap-0.5 text-[10.5px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>Torsión de Cabos (Twist)</span><strong id="yarn-twist-label" class="text-charcoal">72%</strong></span>
+                  <input id="slider-yarn-twist" type="range" min="15" max="100" step="2" value="72" class="accent-indigoYarn w-full">
+                </label>
+                <label class="flex flex-col gap-0.5 text-[10.5px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>Tensión del Punto (N)</span><strong id="yarn-tension-label" class="text-charcoal">1.2 N</strong></span>
+                  <input id="slider-yarn-tension" type="range" min="0.5" max="2.5" step="0.1" value="1.2" class="accent-terracotta w-full">
+                </label>
+                <div class="pt-1 border-t border-sand/60 flex items-center justify-between gap-1 text-[10.5px]">
+                  <span class="font-semibold text-muted">Reverso:</span>
+                  <div class="flex items-center gap-1.5">
+                    <label class="flex items-center gap-1 cursor-pointer font-semibold"><input type="radio" name="jacquard-backing" value="fair_isle" checked class="accent-terracotta"><span>Fair Isle</span></label>
+                    <label class="flex items-center gap-1 cursor-pointer font-semibold"><input type="radio" name="jacquard-backing" value="tubular" class="accent-terracotta"><span>Tubular</span></label>
+                    <label class="flex items-center gap-1 cursor-pointer font-semibold"><input type="radio" name="jacquard-backing" value="intarsia" class="accent-terracotta"><span>Intarsia</span></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Variantes Colorways A / B / C / D -->
+            <div class="space-y-1.5 pb-2.5 border-b border-sand">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[11px] font-bold uppercase tracking-wider text-muted">Colorways Estacionales (A–D)</h3>
+                <span class="text-[10px] text-muted">1 clic</span>
+              </div>
+              <div id="colorways-grid" class="grid grid-cols-2 gap-1.5"></div>
+            </div>
+
             <!-- Zonas -->
             <div class="space-y-1.5">
               <h3 class="text-[11px] font-bold uppercase tracking-wider text-muted">Colores por Zona</h3>
@@ -636,18 +691,66 @@
         <!-- Escenario Principal -->
         <div id="workspace-grid" class="grid grid-cols-1 gap-4 flex-1 items-start">
 
-          <!-- TARJETA PRENDA -->
-          <div id="sweater-card" class="bg-cream rounded-2xl border border-sand p-3.5 sm:p-5 shadow-sm flex flex-col items-center">
-            <div class="w-full flex items-center justify-between mb-2.5 gap-2">
+          <!-- TARJETA PRENDA (Simulador Maniquí 3D + Vista Molde 2D + Micro 3D) -->
+          <div id="sweater-card" class="bg-cream rounded-2xl border border-sand p-3 sm:p-4 shadow-sm flex flex-col items-center">
+            <div class="w-full flex flex-wrap items-center justify-between mb-2.5 gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <h3 id="sweater-title" class="font-serif text-lg font-bold text-charcoal truncate">Cuello Redondo</h3>
                 <span id="sweater-subtitle" class="text-[11px] font-semibold text-muted bg-linen px-2.5 py-0.5 rounded-full border border-sand truncate">Canesú / Pecho</span>
               </div>
-              <button type="button" id="btn-quick-open-free-pos" class="px-2.5 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal shrink-0">🎯 Ubicar</button>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <div class="inline-flex bg-linen p-0.5 rounded-xl border border-sand">
+                  <button type="button" id="btn-view-3d" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition bg-terracotta text-white shadow-sm">Maniquí 3D</button>
+                  <button type="button" id="btn-view-2d" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition text-muted hover:text-charcoal">Molde 2D + Cotas</button>
+                </div>
+                <button type="button" id="btn-3d-rotate" title="Auto-rotar maniquí 360°" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal">↻ 360°</button>
+                <button type="button" id="btn-3d-reset" title="Centrar cámara 3D" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal">⌖</button>
+                <button type="button" id="btn-toggle-macro" title="Mostrar/ocultar Micro 3D del Punto" class="px-2 py-1 rounded-lg bg-indigoYarn/15 hover:bg-indigoYarn/25 border border-indigoYarn/40 text-[11px] font-bold text-indigoYarn">🔬 Micro 3D</button>
+                <button type="button" id="btn-toggle-pieces" title="Mostrar/ocultar Piezas 2D (Delantero/Espalda/Mangas)" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal">✂️ Piezas</button>
+                <button type="button" id="btn-quick-open-free-pos" class="px-2.5 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal shrink-0">🎯 Ubicar</button>
+              </div>
             </div>
 
-            <div class="w-full flex items-center justify-center studio-backdrop rounded-2xl border border-sand/80 p-3 overflow-hidden">
+            <!-- ESCENARIO 3D MANIQUÍ DE COSTURA -->
+            <div id="sweater-3d-wrapper" class="relative w-full h-[460px] sm:h-[550px] studio-3d-stage rounded-2xl border border-sand/80 overflow-hidden shadow-inner">
+              <div id="sweater-3d-stage" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+              <!-- HUD discreto arriba izquierda -->
+              <div class="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 z-10">
+                <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold tracking-wider uppercase text-emerald-300">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span id="hud-3d-spec-badge">SIMULADOR 3D · MERINO 3-CABOS 7GG</span>
+                </div>
+                <span class="text-[10px] text-white/75 bg-black/35 px-2 py-0.5 rounded-md backdrop-blur-sm w-fit">Arrastra para rotar · Rueda para zoom</span>
+              </div>
+
+              <!-- INSET FLOTANTE: VISTA MICRO 3D DEL PUNTO (Stitch-Level 3D Preview) -->
+              <div id="macro-stitch-card" class="absolute bottom-3 right-3 z-10 w-[188px] sm:w-[224px] rounded-xl overflow-hidden border border-white/20 bg-[#1B2029]/92 shadow-2xl backdrop-blur-md">
+                <div class="px-2.5 py-1.5 border-b border-white/10 flex items-center justify-between gap-2 bg-black/35">
+                  <span class="text-[10px] font-bold tracking-wider uppercase text-white/90 truncate">Micro-Estructura 3D</span>
+                  <button type="button" id="btn-close-macro-card" class="text-[10px] font-bold text-white/70 hover:text-white leading-none">✕</button>
+                </div>
+                <canvas id="macro-stitch-canvas" width="224" height="190" class="w-full h-auto block"></canvas>
+              </div>
+            </div>
+
+            <!-- ESCENARIO 2D PLANO + COTAS + ARRASTRAR MOTIVO -->
+            <div id="sweater-2d-wrapper" class="hidden w-full flex items-center justify-center studio-backdrop rounded-2xl border border-sand/80 p-3 overflow-hidden">
               <canvas id="sweater-canvas" class="max-w-full h-auto cursor-pointer canvas-touch"></canvas>
+            </div>
+
+            <!-- TIRA DE PIEZAS DE MOLDE 2D (Delantero / Espalda / Mangas) -->
+            <div id="pattern-pieces-card" class="w-full mt-3 rounded-xl border border-sand bg-linen/80 p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between gap-2 px-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-[10.5px] font-bold uppercase tracking-wider text-muted">Molde de Piezas 2D</span>
+                  <span id="pattern-pieces-dims" class="text-[10px] font-semibold text-indigoYarn">Talla M · 114 pts × 182 filas</span>
+                </div>
+                <button type="button" id="btn-close-pieces-card" class="text-[10px] font-bold text-muted hover:text-charcoal">Ocultar ✕</button>
+              </div>
+              <div class="overflow-x-auto flex justify-center">
+                <canvas id="pattern-pieces-canvas" width="760" height="220" class="max-w-full h-auto block rounded-lg"></canvas>
+              </div>
             </div>
 
             <!-- Barra compacta de Motivo Libre (solo visible en placement=big_center) -->

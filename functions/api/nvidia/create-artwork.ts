@@ -78,32 +78,32 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
 1. ${styleInstruction}
 2. LIENZO 256×256 SIN RECTÁNGULO DE FONDO (fondo 100% transparente).
 3. SILUETA INCONFUNDIBLE: Ocupa generosamente la zona central (aprox x=32..224, y=28..228). Si dibujas un animal o personaje, incluye claramente cabeza, orejas/alas/cola distintivas, rostro con ojos bien visibles (radio >= 7px), contraste claro entre figura y detalles (ej. pecho/mejillas blancas, cuerpo terracota, bufanda azul, nariz oscura). NUNCA hagas solo un óvalo o rectángulo simple.
-4. Trazo mínimo >= 8px y máximo 10–18 formas limpias combinando <polygon>, <circle>, <ellipse> y <path> con buen balance visual. Evita atributos inventados o etiquetas sin cerrar.
-5. Usa colores con alto contraste (evita usar el mismo color en todo) inspirados en el motivo y opcionalmente esta paleta: ${paletteHint}. Sin textos.`;
+4. Trazo mínimo >= 8px y entre 8 y 22 formas limpias (polygon, circle, ellipse, rect, path) usando AL MENOS 3 colores hex distintos con fill="#..." sobre fondo transparente. NUNCA uses fill="none" solo ni un solo color gris/negro.
+EJEMPLO DE ESTRUCTURA MULTICOLOR PARA UNA FLOR:
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><rect x="120" y="138" width="16" height="88" rx="6" fill="#2D6A4F"/><ellipse cx="96" cy="176" rx="26" ry="12" transform="rotate(-25 96 176)" fill="#40916C"/><ellipse cx="160" cy="176" rx="26" ry="12" transform="rotate(25 160 176)" fill="#40916C"/><ellipse cx="128" cy="54" rx="24" ry="36" fill="#C2593F"/><ellipse cx="128" cy="134" rx="24" ry="36" fill="#C2593F"/><ellipse cx="88" cy="94" rx="36" ry="24" fill="#D97706"/><ellipse cx="168" cy="94" rx="36" ry="24" fill="#D97706"/><circle cx="128" cy="94" r="24" fill="#2B3F5C"/><circle cx="128" cy="94" r="10" fill="#FAF8F4"/></svg>
+Sigue esa riqueza geométrica multicolor para "${prompt}". Paleta sugerida: ${paletteHint}. Sin textos.`;
 
     const models = [
       'nvidia/nemotron-3.5-lightning-30b-a3b',
       'nvidia/nemotron-3.5-lightning-30b-a3b',
-      'nvidia/nemotron-3.5-super-vl-120b-a12b',
     ];
 
-    for (const model of models) {
+    for (let attempt = 0; attempt < models.length; attempt++) {
+      const model = models[attempt];
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 24000);
+      const timer = setTimeout(() => ctrl.abort(), 20000);
       try {
         const reqBody: Record<string, unknown> = {
           model,
           messages: [
             { role: 'system', content: sysPrompt },
-            { role: 'user', content: `Crea la ilustración SVG centrada para: "${prompt}".` },
+            { role: 'user', content: `Crea la ilustración SVG multicolor centrada para: "${prompt}".` },
           ],
-          temperature: 0.35,
+          temperature: attempt === 0 ? 0.35 : 0.6,
           max_tokens: 2000,
+          chat_template_kwargs: { enable_thinking: false },
+          response_format: { type: 'json_object' },
         };
-        if (model.includes('lightning')) {
-          reqBody.chat_template_kwargs = { enable_thinking: false };
-          reqBody.response_format = { type: 'json_object' };
-        }
 
         const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
           method: 'POST',
@@ -134,6 +134,11 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
         }
         const safeSvg = sanitizeSvg(rawSvg);
         if (!safeSvg) continue;
+        const shapeCount = (safeSvg.match(/<(circle|ellipse|rect|polygon|path|polyline)\b/gi) || []).length;
+        const hexMatches = new Set((safeSvg.match(/#[0-9a-f]{3,6}/gi) || []).map((x) => x.toLowerCase()));
+        // Si es intento 0 y resultó monocromo/vacío, reintentar; en último intento aceptar si tiene >=3 formas
+        if (attempt === 0 && (shapeCount < 4 || hexMatches.size < 2)) continue;
+        if (shapeCount < 2) continue;
 
         return jsonResponse(
           {

@@ -32,7 +32,7 @@ export function setupProjectsAndVariantsUI(onUpdate: () => void) {
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition ${
-        active ? 'bg-charcoal text-white border-charcoal' : 'bg-white text-charcoal border-sand hover:border-terracotta'
+        active ? 'bg-terracotta text-white border-terracotta shadow-sm' : 'bg-white text-charcoal border-sand hover:border-terracotta'
       }`;
       const dots = v.jqColors
         .slice(0, 3)

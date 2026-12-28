@@ -12,6 +12,9 @@ export type SamplingMode = 'photo' | 'pixel_art';
 export type StudioDrawerTab = 'convert' | 'bg' | 'ai';
 export type ActiveToolWindow = 'none' | 'garment' | 'size' | 'placement' | 'yarns' | 'templates' | 'photo' | 'bg' | 'ai';
 export type PhotoPreset = 'photo_hd' | 'intarsia' | 'fair_isle' | 'pixel_art';
+export type YarnTypeId = 'merino_7gg' | 'alpaca_5gg' | 'rustic_3gg' | 'cotton_12gg' | 'mohair_6gg' | 'highland_8gg';
+export type SweaterViewMode = '3d' | '2d';
+export type JacquardBackingMode = 'fair_isle' | 'ladderback' | 'intarsia';
 export type KnitDirection = 'circular' | 'flat';
 
 export interface SweaterTypeSpec {
@@ -27,11 +30,30 @@ export interface PlacementSpec {
   desc: string;
 }
 
+export interface YarnTypeProfile {
+  id: YarnTypeId;
+  name: string;
+  gaugeLabel: string;
+  plyLabel: string;
+  gauge: GaugeId;
+  stsPer10: number;
+  rowsPer10: number;
+  needleMm: string;
+  metersPer100g: number;
+  twist: number; // 0..100
+  fuzz: number; // 0..100
+  sheen: number; // 0..1
+  desc: string;
+}
+
 export interface SizePreset {
   id: string;
   label: string;
   widthCm: number;
   lengthCm: number;
+  sleeveCm?: number;
+  shoulderCm?: number;
+  fitNote?: string;
 }
 
 export interface GaugeSpec {

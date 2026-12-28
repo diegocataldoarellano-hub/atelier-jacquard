@@ -2,14 +2,24 @@ import { ALL_GARMENT_TYPES, PLACEMENTS } from '../data/sweaters';
 import { AUTO_COLOR_SYMBOLS, KNIT_SYMBOLS } from '../data/templates';
 import { state } from '../state/store';
 import { contrastTextHex } from './color';
+import { render3dSnapshotDataUrl } from './garment3dEngine';
 import { analyzeAllRows, computeYarnProportionsAndWeights, suggestKnittingTechnique } from './knittingEngine';
 
 export function exportSweaterPng(sweaterCanvas: HTMLCanvasElement) {
+  const snap3d = state.sweaterViewMode === '3d' ? render3dSnapshotDataUrl() : null;
+  if (snap3d) {
+    const link = document.createElement('a');
+    link.download = `atelier_3d_${state.sweaterType}_${state.placement}.png`;
+    link.href = snap3d;
+    link.click();
+    return;
+  }
+
   const out = document.createElement('canvas');
   out.width = sweaterCanvas.width;
   out.height = sweaterCanvas.height;
   const octx = out.getContext('2d')!;
-  octx.fillStyle = '#FAF7F2';
+  octx.fillStyle = state.studioDarkMode ? '#14171E' : '#FAF7F2';
   octx.fillRect(0, 0, out.width, out.height);
   octx.drawImage(sweaterCanvas, 0, 0);
 
@@ -133,7 +143,8 @@ export function renderPrintableSheet(container: HTMLElement, sweaterCanvas: HTML
   const tech = suggestKnittingTechnique();
   const yarnStats = computeYarnProportionsAndWeights();
   const instructions = analyzeAllRows(state.knitDirection);
-  const sweaterDataUrl = sweaterCanvas.toDataURL('image/png');
+  const snap3d = state.sweaterViewMode === '3d' ? render3dSnapshotDataUrl() : null;
+  const sweaterDataUrl = snap3d || sweaterCanvas.toDataURL('image/png');
 
   // Render crisp numbered chart canvas
   const chartCanvas = document.createElement('canvas');
