@@ -46,7 +46,7 @@ Responde ÚNICAMENTE JSON válido con una guía concisa y exacta para tejer la p
 
     const userMsg = `Prenda: ${body.garmentName || 'Chaleco'}. Ubicación: ${body.placementName || 'Canesú'}. Ancho ${body.widthCm} cm, Largo ${body.lengthCm} cm. Muestra ${body.stsPer10} pts × ${body.rowsPer10} filas en 10×10 cm. Motivo: ${body.patternCols}×${body.patternRows} pts, máx ${body.maxColorsPerRow} colores/fila, ${body.floatRowsCount} filas con hebras >5p. Peso est.: ${body.totalGrams} g.`;
 
-    const models = ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b'];
+    const models = ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-lightning-30b-a3b'];
     for (const model of models) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 25000);

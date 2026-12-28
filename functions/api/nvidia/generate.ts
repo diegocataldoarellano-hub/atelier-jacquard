@@ -54,13 +54,13 @@ REGLAS ESTRICTAS:
 
     const models = [
       'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
       'nvidia/nemotron-3.5-super-vl-120b-a12b',
-      'nvidia/nemotron-3-ultra-550b-a55b',
     ];
 
     for (const model of models) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 28000);
+      const timer = setTimeout(() => ctrl.abort(), 24000);
       try {
         const reqBody: Record<string, unknown> = {
           model,

@@ -61,11 +61,11 @@ Usa recommendedCols entre [16,24,32,40,48,56,64] y recommendedColorsCount entre 
           'nvidia/nemotron-3.5-super-vl-120b-a12b',
           'nvidia/nemotron-3.5-lightning-30b-a3b',
         ]
-      : ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b'];
+      : ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-lightning-30b-a3b'];
 
     for (const model of models) {
       const ctrl = new AbortController();
-      const timeoutMs = model.includes('lightning') ? 16000 : 8000;
+      const timeoutMs = model.includes('lightning') ? 22000 : 8000;
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
         const isVisionModel = model.includes('super-vl') || model.includes('nano-omni');

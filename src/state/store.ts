@@ -171,7 +171,7 @@ export const state: AppState = {
   placement: 'yoke',
   gauge: 'medium',
   realisticTexture: true,
-  yarnLook: 72,
+  yarnLook: 80,
   repeatsX: 2,
   repeatsY: 2,
   cuffBandMatch: true,

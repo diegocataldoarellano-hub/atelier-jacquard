@@ -14,6 +14,8 @@ function sanitizeSvg(svg: string): string {
   clean = clean.replace(/<script[\s\S]*?<\/script>/gi, '');
   clean = clean.replace(/\son\w+="[^"]*"/gi, '');
   clean = clean.replace(/\son\w+='[^']*'/gi, '');
+  // Elimina rectángulo de fondo completo 256x256 si el modelo lo insertó por error
+  clean = clean.replace(/(<svg[^>]*>\s*)<rect\b[^>]*(width\s*=\s*["']256["'][^>]*height\s*=\s*["']256["']|height\s*=\s*["']256["'][^>]*width\s*=\s*["']256["'])[^>]*\/?>(\s*<\/rect>)?/i, '$1');
   clean = clean.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#)/g, '&amp;');
   if (!/xmlns=/i.test(clean)) {
     clean = clean.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -81,13 +83,13 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
 
     const models = [
       'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
       'nvidia/nemotron-3.5-super-vl-120b-a12b',
-      'nvidia/nemotron-3-ultra-550b-a55b',
     ];
 
     for (const model of models) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 28000);
+      const timer = setTimeout(() => ctrl.abort(), 24000);
       try {
         const reqBody: Record<string, unknown> = {
           model,
@@ -95,10 +97,10 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
             { role: 'system', content: sysPrompt },
             { role: 'user', content: `Crea la ilustración SVG centrada para: "${prompt}".` },
           ],
-          temperature: 0.4,
-          max_tokens: 3200,
+          temperature: 0.35,
+          max_tokens: 2000,
         };
-        if (model.includes('lightning') || model.includes('ultra')) {
+        if (model.includes('lightning')) {
           reqBody.chat_template_kwargs = { enable_thinking: false };
           reqBody.response_format = { type: 'json_object' };
         }
@@ -115,7 +117,8 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
         clearTimeout(timer);
         if (!res.ok) continue;
         const data = (await res.json()) as any;
-        const parsed = extractJsonObject(String(data?.choices?.[0]?.message?.content || '')) as {
+        const rawContent = String(data?.choices?.[0]?.message?.content || '');
+        const parsed = extractJsonObject(rawContent) as {
           title?: string;
           palette?: string[];
           svg?: string;
@@ -124,8 +127,12 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
           notes?: string;
         } | null;
 
-        if (!parsed?.svg) continue;
-        const safeSvg = sanitizeSvg(parsed.svg);
+        let rawSvg = parsed?.svg || '';
+        if (!rawSvg) {
+          const m = rawContent.match(/<svg[\s\S]*?<\/svg>/i);
+          if (m) rawSvg = m[0].replace(/\\"/g, '"').replace(/\\n/g, ' ');
+        }
+        const safeSvg = sanitizeSvg(rawSvg);
         if (!safeSvg) continue;
 
         return jsonResponse(
@@ -133,12 +140,12 @@ REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
             ok: true,
             model,
             artwork: {
-              title: String(parsed.title || prompt).slice(0, 60),
+              title: String(parsed?.title || prompt).slice(0, 60),
               svg: safeSvg,
-              palette: Array.isArray(parsed.palette) ? parsed.palette.slice(0, 6) : [],
-              recommendedCols: Number(parsed.recommendedCols || 36),
-              recommendedColors: Number(parsed.recommendedColors || 6),
-              notes: String(parsed.notes || ''),
+              palette: Array.isArray(parsed?.palette) ? parsed.palette.slice(0, 6) : [],
+              recommendedCols: Number(parsed?.recommendedCols || 40),
+              recommendedColors: Number(parsed?.recommendedColors || 5),
+              notes: String(parsed?.notes || 'Listo para ajustar puntos u ovillos en Foto→Punto.'),
             },
           },
           200,

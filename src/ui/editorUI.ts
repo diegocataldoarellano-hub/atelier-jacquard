@@ -748,6 +748,13 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
         setActiveToolWindow('photo');
         runImageProcessingPipeline(onUpdate);
 
+        // Si tras el auto-recorte el sujeto es muy vertical (ej: mascota alta), ajusta escala a 32-36p para que quepa armónicamente en el pecho
+        if (state.patternRows > 72 && state.imgPreset === 'photo_hd' && state.imgTargetCols > 32) {
+          state.imgTargetCols = 32;
+          syncPhotoControlsUI();
+          runImageProcessingPipeline(onUpdate);
+        }
+
         if (backdrop.hasNativeAlpha) {
           showToast('PNG transparente detectado y ajustado al sujeto');
         } else if (backdrop.hasUniformBackdrop) {
