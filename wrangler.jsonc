@@ -1,0 +1,6 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "atelier-jacquard",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-28"
+}

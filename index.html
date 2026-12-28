@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Atelier Chalecos & Jacquard Pro — Diseñador Textil y Modo Tejido</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-terracotta/20 bg-linen text-charcoal">
+
+  <!-- Notificaciones Toast -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none no-print"></div>
+
+  <!-- Regla Calibrada en Pantalla (Overlay superior) -->
+  <div id="screen-ruler-overlay" class="hidden fixed top-14 left-0 right-0 z-40 bg-amber-100/95 border-y border-charcoal/40 shadow-md px-4 py-1 no-print select-none">
+    <div class="max-w-[1680px] mx-auto flex items-center justify-between gap-2">
+      <div id="screen-ruler-ticks" class="relative h-6 overflow-hidden flex-1"></div>
+      <button type="button" id="btn-hide-ruler-overlay" class="px-2 py-0.5 rounded bg-charcoal text-white text-[10px] font-bold shrink-0">✕</button>
+    </div>
+  </div>
+
+  <!-- Contenedor principal de la App -->
+  <div id="app-shell" class="min-h-screen flex flex-col">
+
+    <!-- Barra Superior Visual (Icon-first y sin ruido textual) -->
+    <header class="bg-cream border-b border-sand sticky top-0 z-30 shadow-sm">
+      <div class="max-w-[1680px] mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-terracotta text-white flex items-center justify-center shadow-sm shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 3l3 2 3-2 3 2 3-2 3 5-3 2v11H6V10L3 8l3-5z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="font-serif text-lg sm:text-xl font-bold tracking-tight text-charcoal leading-none">Atelier Jacquard</h1>
+            <p class="text-[10px] text-muted font-medium hidden sm:block">Foto→Punto · Lápiz Pro · Modo Tejido · IA</p>
+          </div>
+        </div>
+
+        <!-- Vistas Centrales con Iconos -->
+        <div class="inline-flex bg-linen p-1 rounded-xl border border-sand overflow-x-auto max-w-full gap-0.5">
+          <button type="button" data-layout="sweater" title="Vista Prenda" class="layout-btn active px-2.5 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 4a4 4 0 008 0l5 3-2 4v9H5v-9L3 7l5-3z"/></svg>
+            <span>Prenda</span>
+          </button>
+          <button type="button" data-layout="split" title="Vista Dividida" class="layout-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
+            <span>Dividida</span>
+          </button>
+          <button type="button" data-layout="editor" title="Editor Jacquard Pro" class="layout-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            <span>Editor</span>
+          </button>
+          <button type="button" data-layout="swatch" title="Tela Repetida (Repeats)" class="layout-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+            <span>Repeats</span>
+          </button>
+        </div>
+
+        <!-- Barra de Acciones Icon-First -->
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" id="btn-open-knitting-mode" title="Modo Tejido (Fila por fila + Wake Lock)" class="px-2.5 py-1.5 rounded-xl bg-indigoYarn hover:bg-indigoYarn-dark text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M7 9c3 2 7 2 10 0M7 15c3-2 7-2 10 0"/></svg>
+            <span>Tejer</span>
+          </button>
+          <button type="button" id="btn-open-swatches" title="Mis Muestras de Tensión" class="p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-white hover:bg-linen border border-sand text-xs font-semibold transition inline-flex items-center gap-1">
+            <svg class="w-3.5 h-3.5 text-indigoYarn" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 4v16"/></svg>
+            <span class="hidden md:inline">Muestras</span>
+          </button>
+          <button type="button" id="btn-open-ruler" title="Regla Calibrada en Pantalla (85.6 mm)" class="p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-white hover:bg-linen border border-sand text-xs font-semibold transition inline-flex items-center gap-1">
+            <svg class="w-3.5 h-3.5 text-charcoal" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/></svg>
+            <span class="hidden md:inline">Regla</span>
+          </button>
+          <button type="button" id="btn-open-projects" title="Proyectos Guardados (IndexedDB / JSON)" class="p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-white hover:bg-linen border border-sand text-xs font-semibold transition inline-flex items-center gap-1">
+            <svg class="w-3.5 h-3.5 text-charcoal" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+            <span class="hidden md:inline">Proyectos</span>
+          </button>
+          <button type="button" id="btn-open-export" title="Exportar PDF, PNG HD y CSV" class="px-2.5 py-1.5 rounded-xl bg-terracotta hover:bg-terracotta-dark text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-1">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
+            <span>PDF/PNG</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Layout Principal de 3 Columnas -->
+    <main class="flex-1 max-w-[1680px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+      <!-- ===================================================================
+           PANEL IZQUIERDO: Siluetas con Iconos, Medidas, Ubicación Visual y Zonas
+           =================================================================== -->
+      <aside class="lg:col-span-3 flex flex-col gap-3.5">
+
+        <!-- 1. Tipo de Prenda (16 Chalecos + 3 Accesorios con SVG) -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-muted truncate">1. Prenda (<span id="sweater-count">16</span>)</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span id="badge-sweater-collapsed" class="hidden text-[10px] font-semibold bg-terracotta/10 text-terracotta px-2 py-0.5 rounded-full max-w-[110px] truncate">Cuello Redondo</span>
+              <button type="button" data-collapse-target="section-sweater-body" data-collapse-badge="badge-sweater-collapsed" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal transition">−</button>
+            </div>
+          </div>
+          <div id="section-sweater-body">
+            <div class="grid grid-cols-2 gap-1 mb-2">
+              <button type="button" data-garment-cat="sweaters" class="garment-cat-tab py-1 rounded-lg border text-[11px] font-bold transition bg-terracotta text-white border-terracotta">Chalecos (16)</button>
+              <button type="button" data-garment-cat="accessories" class="garment-cat-tab py-1 rounded-lg border text-[11px] font-bold transition bg-white text-charcoal border-sand">Accesorios (3)</button>
+            </div>
+            <div class="relative mb-2">
+              <input id="search-sweater" type="search" placeholder="Filtrar modelo..." class="w-full pl-7 pr-2.5 py-1.5 rounded-xl bg-linen/70 border border-sand text-xs text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-terracotta">
+              <svg class="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
+            </div>
+            <div id="sweater-types-grid" class="grid grid-cols-2 gap-1.5 max-h-[210px] overflow-y-auto pr-1"></div>
+          </div>
+        </section>
+
+        <!-- 1b. Medidas y Tensión -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-muted truncate">Medidas (cm)</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span id="badge-measures-collapsed" class="hidden text-[10px] font-semibold bg-indigoYarn/10 text-indigoYarn px-2 py-0.5 rounded-full max-w-[125px] truncate">M · 52×65 cm</span>
+              <button type="button" data-collapse-target="section-measures-body" data-collapse-badge="badge-measures-collapsed" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal transition">−</button>
+            </div>
+          </div>
+
+          <div id="section-measures-body" class="flex flex-col gap-2.5">
+            <div id="size-presets-row" class="flex flex-wrap gap-1"></div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                <span>Ancho (cm)</span>
+                <input id="measure-width-cm" type="number" min="30" max="85" step="0.5" value="52" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs font-bold text-charcoal focus:outline-none focus:border-terracotta">
+              </label>
+              <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                <span>Largo (cm)</span>
+                <input id="measure-length-cm" type="number" min="32" max="95" step="0.5" value="65" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs font-bold text-charcoal focus:outline-none focus:border-terracotta">
+              </label>
+            </div>
+
+            <div class="pt-2 border-t border-sand/70 grid grid-cols-2 gap-2">
+              <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                <span>Pts / 10 cm</span>
+                <input id="measure-sts10" type="number" min="8" max="40" step="0.5" value="22" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs font-bold text-charcoal focus:outline-none focus:border-indigoYarn">
+              </label>
+              <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                <span>Filas / 10 cm</span>
+                <input id="measure-rows10" type="number" min="10" max="50" step="0.5" value="28" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs font-bold text-charcoal focus:outline-none focus:border-indigoYarn">
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <label class="flex items-center gap-1.5 font-medium text-charcoal cursor-pointer select-none">
+                <input type="checkbox" id="toggle-measure-guides" checked class="accent-terracotta w-3.5 h-3.5 rounded">
+                <span>Cotas cm</span>
+              </label>
+              <button type="button" id="btn-toggle-ruler-overlay" class="text-[10.5px] font-bold text-indigoYarn hover:underline">📏 Regla</button>
+            </div>
+
+            <div id="measure-calc-box" class="bg-linen/80 border border-sand rounded-xl p-2 flex flex-col gap-1">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-semibold text-muted">Frente:</span>
+                <span id="measure-total-stitches" class="font-bold text-charcoal">114 pts × 182 filas</span>
+              </div>
+              <p id="measure-jacquard-fit" class="text-[10.5px] text-muted leading-snug"></p>
+              <button type="button" id="btn-snap-width-multiple" class="hidden w-full mt-0.5 px-2 py-1 rounded-lg bg-indigoYarn hover:bg-indigoYarn-dark text-white text-[10.5px] font-semibold transition">
+                Ajustar a múltiplo exacto
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Ubicación Jacquard (Diagramas SVG visuales) -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-muted truncate">2. Ubicación (<span id="placement-count">17</span>)</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span id="badge-placement-collapsed" class="hidden text-[10px] font-semibold bg-indigoYarn/10 text-indigoYarn px-2 py-0.5 rounded-full max-w-[110px] truncate">Canesú / Pecho</span>
+              <button type="button" data-collapse-target="section-placement-body" data-collapse-badge="badge-placement-collapsed" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal transition">−</button>
+            </div>
+          </div>
+
+          <div id="section-placement-body">
+            <div class="relative mb-2">
+              <input id="search-placement" type="search" placeholder="Filtrar ubicación..." class="w-full pl-7 pr-2.5 py-1.5 rounded-xl bg-linen/70 border border-sand text-xs text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-indigoYarn">
+              <svg class="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
+            </div>
+            <div id="placement-grid" class="grid grid-cols-2 gap-1.5 mb-3 max-h-[190px] overflow-y-auto pr-1"></div>
+
+            <div class="pt-2.5 border-t border-sand/70 flex flex-col gap-2">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <span class="text-[10.5px] font-semibold text-muted">Grosor Lana</span>
+                  <span id="gauge-label" class="text-[10.5px] font-bold text-terracotta">Media / DK</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1">
+                  <button type="button" data-gauge="fine" class="gauge-btn py-1 rounded-lg border text-[11px] font-semibold transition">Fina</button>
+                  <button type="button" data-gauge="medium" class="gauge-btn active py-1 rounded-lg border text-[11px] font-semibold transition">Media</button>
+                  <button type="button" data-gauge="chunky" class="gauge-btn py-1 rounded-lg border text-[11px] font-semibold transition">Gruesa</button>
+                </div>
+              </div>
+
+              <label class="flex flex-col gap-1 text-[10.5px] font-semibold text-muted">
+                <span class="flex justify-between"><span>Yarn-Look</span><strong id="yarn-look-label" class="text-charcoal">72%</strong></span>
+                <input id="slider-yarn-look" type="range" min="0" max="100" step="2" value="72" class="accent-terracotta w-full">
+              </label>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="toggle-texture" checked class="accent-terracotta w-3.5 h-3.5 rounded">
+                  <span>Textura V</span>
+                </label>
+                <label id="cuff-match-row" class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="toggle-cuff-band" checked class="accent-terracotta w-3.5 h-3.5 rounded">
+                  <span>Puños</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Colores por Zona -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-muted truncate">3. Zonas</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-collapse-target="section-zones-body" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal transition">−</button>
+            </div>
+          </div>
+
+          <div id="section-zones-body" class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between p-1.5 rounded-xl bg-linen/70 border border-sand">
+              <div class="flex items-center gap-2">
+                <input type="color" id="zone-body-color" class="w-6 h-6 rounded-full">
+                <span class="text-xs font-semibold">Cuerpo</span>
+              </div>
+              <button type="button" data-target-zone="body" class="apply-active-zone text-[10.5px] px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta font-medium">Pintar</button>
+            </div>
+
+            <div id="zone-sleeves-wrapper" class="flex flex-col gap-1 p-1.5 rounded-xl bg-linen/70 border border-sand">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <input type="color" id="zone-sleeves-color" class="w-6 h-6 rounded-full">
+                  <span class="text-xs font-semibold">Mangas</span>
+                </div>
+                <button type="button" data-target-zone="sleeves" class="apply-active-zone text-[10.5px] px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta font-medium">Pintar</button>
+              </div>
+              <label class="flex items-center gap-1.5 text-[10.5px] text-muted cursor-pointer pl-1">
+                <input type="checkbox" id="toggle-sleeves-same" checked class="accent-terracotta rounded">
+                <span>Igual al cuerpo</span>
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between p-1.5 rounded-xl bg-linen/70 border border-sand">
+              <div class="flex items-center gap-2">
+                <input type="color" id="zone-rib-color" class="w-6 h-6 rounded-full">
+                <span class="text-xs font-semibold">Cuello / Pretina</span>
+              </div>
+              <button type="button" data-target-zone="rib" class="apply-active-zone text-[10.5px] px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta font-medium">Pintar</button>
+            </div>
+
+            <div id="zone-buttons-wrapper" class="hidden flex items-center justify-between p-1.5 rounded-xl bg-linen/70 border border-sand">
+              <div class="flex items-center gap-2">
+                <input type="color" id="zone-buttons-color" class="w-6 h-6 rounded-full">
+                <span id="zone-buttons-label" class="text-xs font-semibold">Botones</span>
+              </div>
+              <button type="button" data-target-zone="buttons" class="apply-active-zone text-[10.5px] px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta font-medium">Pintar</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- ===================================================================
+           PANEL CENTRAL: Variantes, Prenda, Tela Repeats, Editor Pro & Estudio Imagen/IA
+           =================================================================== -->
+      <section class="lg:col-span-6 flex flex-col gap-3.5">
+
+        <!-- Barra compacta: Color Activo + Variantes -->
+        <div class="bg-cream rounded-2xl border border-sand px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 bg-linen px-2 py-1 rounded-xl border border-sand">
+              <span id="active-brush-dot" class="w-4 h-4 rounded-full border border-black/20"></span>
+              <span id="active-brush-label" class="text-xs font-bold font-mono">#2B3F5C</span>
+            </div>
+            <div id="variants-bar" class="flex items-center gap-1 flex-wrap"></div>
+            <button type="button" id="btn-new-variant" title="Crear nueva variante de color" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[10.5px] font-bold text-terracotta">+ Variante</button>
+          </div>
+          <span id="hover-zone-badge" class="text-[11px] font-medium text-indigoYarn bg-indigoYarn/10 px-2 py-0.5 rounded-lg truncate max-w-[220px]">
+            Clic en prenda para pintar
+          </span>
+        </div>
+
+        <!-- Contenedor Dinámico -->
+        <div id="workspace-grid" class="grid grid-cols-1 gap-3.5">
+
+          <!-- Tarjeta: Lienzo de la Prenda -->
+          <div id="sweater-card" class="bg-cream rounded-2xl border border-sand p-3 sm:p-4 shadow-sm flex flex-col items-center">
+            <div class="w-full flex items-center justify-between mb-2">
+              <h3 id="sweater-title" class="font-serif text-base font-bold text-charcoal">Cuello Redondo</h3>
+              <span id="sweater-subtitle" class="text-[11px] font-medium text-muted bg-linen px-2.5 py-0.5 rounded-full border border-sand">Canesú / Pecho</span>
+            </div>
+            <div class="w-full flex items-center justify-center bg-gradient-to-b from-[#FAF7F2] to-[#F0EAE0] rounded-xl border border-sand/80 p-2 overflow-hidden">
+              <canvas id="sweater-canvas" class="max-w-full h-auto cursor-pointer canvas-touch"></canvas>
+            </div>
+
+            <!-- Controles Motivo Libre -->
+            <div id="free-motif-controls" class="hidden w-full mt-3 bg-linen/85 rounded-xl border border-sand p-3 flex flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-xs font-bold text-charcoal">Posición y Escala Libre</h4>
+                <span id="motif-size-info" class="text-[10px] font-bold bg-white text-indigoYarn px-2 py-0.5 rounded-full border border-sand">7.3 × 5.7 cm</span>
+              </div>
+
+              <div class="flex flex-wrap gap-1">
+                <button type="button" data-motif-preset="center" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Centro</button>
+                <button type="button" data-motif-preset="left_chest" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Pecho Izq.</button>
+                <button type="button" data-motif-preset="right_chest" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Pecho Der.</button>
+                <button type="button" data-motif-preset="top" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Sup.</button>
+                <button type="button" data-motif-preset="bottom" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Inf.</button>
+                <button type="button" data-motif-preset="bottom_left" class="motif-preset-btn px-2 py-0.5 rounded-lg bg-white border border-sand hover:border-terracotta text-[10px] font-semibold">Esq.</button>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>X</span><strong id="motif-x-label" class="text-charcoal">50%</strong></span>
+                  <input id="motif-x-slider" type="range" min="0" max="100" step="1" value="50" class="accent-terracotta w-full">
+                </label>
+                <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>Y</span><strong id="motif-y-label" class="text-charcoal">42%</strong></span>
+                  <input id="motif-y-slider" type="range" min="0" max="100" step="1" value="42" class="accent-terracotta w-full">
+                </label>
+                <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                  <span class="flex justify-between"><span>Ancho</span><strong id="motif-width-cm-label" class="text-charcoal">14.5 cm</strong></span>
+                  <input id="motif-width-cm-slider" type="range" min="5" max="60" step="0.5" value="14.5" class="accent-indigoYarn w-full">
+                </label>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-sand/70 text-[10.5px]">
+                <div class="flex flex-wrap items-center gap-3">
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="toggle-motif-match-gauge" checked class="accent-indigoYarn rounded"><span>Escala muestra</span></label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="toggle-motif-sleeves" checked class="accent-terracotta rounded"><span>Sobre mangas</span></label>
+                  <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="toggle-motif-transparent" checked class="accent-terracotta rounded"><span>Sin fondo</span></label>
+                </div>
+                <button type="button" id="btn-resample-to-measure" class="hidden px-2 py-0.5 rounded-lg bg-terracotta text-white text-[10px] font-bold">Adaptar pts</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tarjeta: Vista Previa Tela Repeats -->
+          <div id="swatch-card" class="hidden bg-cream rounded-2xl border border-sand p-3.5 shadow-sm flex flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-serif text-base font-bold text-charcoal">Tela Tejida &amp; Repeats</h3>
+              <div class="flex items-center gap-3 text-xs">
+                <label class="flex items-center gap-1 font-semibold">
+                  <span>X</span>
+                  <input id="repeats-x-slider" type="range" min="1" max="6" step="1" value="2" class="w-14 accent-terracotta">
+                  <strong id="repeats-x-label">2×</strong>
+                </label>
+                <label class="flex items-center gap-1 font-semibold">
+                  <span>Y</span>
+                  <input id="repeats-y-slider" type="range" min="1" max="6" step="1" value="2" class="w-14 accent-indigoYarn">
+                  <strong id="repeats-y-label">2×</strong>
+                </label>
+              </div>
+            </div>
+            <div class="flex items-center justify-center bg-[#EFEAE1] rounded-xl border border-sand p-3 overflow-auto">
+              <canvas id="swatch-repeat-canvas" class="rounded-lg shadow-sm cursor-crosshair canvas-touch max-w-full h-auto"></canvas>
+            </div>
+          </div>
+
+          <!-- Tarjeta: Editor Jacquard Pro (Icon Dock + Estudio Imagen/IA por Pestañas) -->
+          <div id="editor-card" class="hidden bg-cream rounded-2xl border border-sand p-3.5 shadow-sm flex flex-col gap-2.5">
+            <!-- Cabecera + Zoom / Undo / Redo -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h3 class="font-serif text-base font-bold text-charcoal leading-tight">Editor Pro</h3>
+                <span id="editor-dims-badge" class="text-[10px] font-bold bg-linen text-muted px-2 py-0.5 rounded-full border border-sand">16 × 16</span>
+              </div>
+              <div class="flex items-center gap-1 flex-wrap">
+                <button type="button" id="ed-zoom-out" title="Alejar" class="w-7 h-7 rounded-lg border border-sand bg-white text-xs font-bold">−</button>
+                <button type="button" id="ed-zoom-reset" title="Zoom 100%" class="px-2 h-7 rounded-lg border border-sand bg-linen text-[10.5px] font-bold"><span id="ed-zoom-label">100%</span></button>
+                <button type="button" id="ed-zoom-in" title="Acercar" class="w-7 h-7 rounded-lg border border-sand bg-white text-xs font-bold">+</button>
+                <button type="button" id="ed-undo" title="Deshacer (Ctrl+Z)" class="w-7 h-7 rounded-lg border border-sand bg-white hover:bg-linen text-xs font-bold disabled:opacity-40">↶</button>
+                <button type="button" id="ed-redo" title="Rehacer (Ctrl+Shift+Z)" class="w-7 h-7 rounded-lg border border-sand bg-white hover:bg-linen text-xs font-bold disabled:opacity-40">↷</button>
+                <button type="button" id="ed-clear" title="Limpiar gráfico" class="w-7 h-7 rounded-lg border border-sand bg-white hover:bg-red-50 text-red-700 flex items-center justify-center">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Dock de Herramientas Icon-First -->
+            <div class="flex flex-wrap items-center justify-between gap-1.5 bg-linen/80 p-1.5 rounded-xl border border-sand">
+              <div class="flex items-center gap-1 flex-wrap">
+                <button type="button" data-tool="brush" title="Pincel (dibujo continuo)" class="ed-tool-btn active w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                </button>
+                <button type="button" data-tool="bucket" title="Relleno (Balde)" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 11l-8-8-8.5 8.5a2.1 2.1 0 000 3l5 5a2.1 2.1 0 003 0L19 11zM20 16s2 2.5 2 4a2 2 0 11-4 0c0-1.5 2-4 2-4z"/></svg>
+                </button>
+                <button type="button" data-tool="wand" title="Varita (Volver transparente para fundir con prenda)" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 4l5 5L8 21l-5-5L15 4zM5 3v2M3 5h2M19 14v2M18 15h2"/></svg>
+                </button>
+                <button type="button" data-tool="eyedropper" title="Cuentagotas (Capturar color del gráfico)" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M2 22l4-1 11-11-3-3L3 18l-1 4zM14 7l3-3 3 3-3 3"/></svg>
+                </button>
+                <button type="button" data-tool="line" title="Línea Recta" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 20L20 4"/></svg>
+                </button>
+                <button type="button" data-tool="rect" title="Rectángulo" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg>
+                </button>
+                <button type="button" data-tool="ellipse" title="Óvalo / Círculo" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg>
+                </button>
+                <button type="button" data-tool="select" title="Selección Rectangular (Copiar/Cortar/Espejar/Rotar)" class="ed-tool-btn w-8 h-8 rounded-lg border flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>
+                </button>
+                <button type="button" id="ed-symmetry" title="Simetría Horizontal" class="w-8 h-8 rounded-lg border border-sand bg-white flex items-center justify-center transition">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3v18M8 7l-4 5 4 5M16 7l4 5-4 5"/></svg>
+                </button>
+              </div>
+
+              <!-- Grosor + Toggles con Iconos -->
+              <div class="flex items-center gap-1 flex-wrap">
+                <button type="button" data-brush-size="1" title="Pincel 1 pt" class="ed-brush-size-btn w-6 h-6 rounded border border-indigoYarn bg-indigoYarn text-white text-[10px] font-bold">1</button>
+                <button type="button" data-brush-size="2" title="Pincel 2 pts" class="ed-brush-size-btn w-6 h-6 rounded border border-sand bg-white text-[10px] font-bold">2</button>
+                <button type="button" data-brush-size="3" title="Pincel 3 pts" class="ed-brush-size-btn w-6 h-6 rounded border border-sand bg-white text-[10px] font-bold">3</button>
+                <button type="button" data-brush-size="5" title="Pincel 5 pts" class="ed-brush-size-btn w-6 h-6 rounded border border-sand bg-white text-[10px] font-bold">5</button>
+              </div>
+            </div>
+
+            <!-- Modos Rápidos (Stylus / Vista Previa / Hebras / Símbolos B/N) -->
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] px-1">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <label class="flex items-center gap-1 cursor-pointer select-none" title="Rechazo de palma: solo lápiz/mouse pinta, el dedo mueve">
+                  <input type="checkbox" id="ed-stylus-only" class="accent-indigoYarn rounded">
+                  <span>🖊️ Lápiz</span>
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer select-none" title="Pinta directo sobre el motivo en la prenda">
+                  <input type="checkbox" id="ed-draw-on-preview" class="accent-terracotta rounded">
+                  <span>👁️ En prenda</span>
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer select-none" title="Resaltar hebras largas (>5 pts)">
+                  <input type="checkbox" id="ed-toggle-floats" checked class="accent-terracotta rounded">
+                  <span>➰ Hebras</span>
+                </label>
+                <label class="flex items-center gap-1 cursor-pointer select-none" title="Mostrar símbolos automáticos B/N por color">
+                  <input type="checkbox" id="ed-toggle-autosymbols" class="accent-indigoYarn rounded">
+                  <span>🔣 B/N</span>
+                </label>
+              </div>
+              <div id="editor-symbols-row" class="flex items-center gap-0.5 flex-wrap"></div>
+            </div>
+
+            <!-- Barra Contextual de Selección Rectangular -->
+            <div id="editor-selection-actions" class="hidden flex flex-wrap items-center gap-1 bg-blue-50 border border-blue-200 rounded-xl p-1.5 text-[10.5px]">
+              <button type="button" id="sel-copy" title="Copiar selección" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">📋</button>
+              <button type="button" id="sel-cut" title="Cortar selección" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">✂️</button>
+              <button type="button" id="sel-paste" title="Pegar selección" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">📌</button>
+              <button type="button" id="sel-flip-h" title="Espejo Horizontal" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">⇄ H</button>
+              <button type="button" id="sel-flip-v" title="Espejo Vertical" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">⇅ V</button>
+              <button type="button" id="sel-rot-90" title="Rotar 90°" class="px-2 py-1 rounded bg-white border border-blue-200 font-semibold">↻ 90°</button>
+              <button type="button" id="sel-fill" title="Rellenar selección con color activo" class="px-2 py-1 rounded bg-blue-600 text-white font-semibold">🪣 Rellenar</button>
+              <button type="button" id="sel-clear" title="Deseleccionar" class="ml-auto px-2 py-1 rounded bg-white border border-blue-200 text-red-700 font-bold">✕</button>
+            </div>
+
+            <!-- ESTUDIO MULTIFUNCIÓN ORDENADO (3 Pestañas: Foto→Píxel | Quitar Fondo | Agente IA NVIDIA) -->
+            <div class="bg-linen/80 rounded-xl border border-sand p-2.5 flex flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="inline-flex bg-sand/50 p-0.5 rounded-lg border border-sand text-[10.5px] font-bold">
+                  <button type="button" data-studio-tab="convert" class="px-2.5 py-1 rounded-md bg-white text-charcoal shadow-sm transition">📷 Foto→Píxel</button>
+                  <button type="button" data-studio-tab="bg" class="px-2.5 py-1 rounded-md text-muted transition">✂️ Fondo</button>
+                  <button type="button" data-studio-tab="ai" class="px-2.5 py-1 rounded-md text-muted transition">✨ IA NVIDIA</button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <input type="file" id="img-upload-input" accept="image/*" class="hidden">
+                  <button type="button" id="btn-upload-image" class="px-2.5 py-1 rounded-lg bg-indigoYarn hover:bg-indigoYarn-dark text-white text-[11px] font-semibold shadow-sm transition inline-flex items-center gap-1">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                    <span>Subir Foto</span>
+                  </button>
+                  <button type="button" id="btn-apply-big-center" class="hidden px-2 py-1 rounded-lg bg-terracotta/15 text-terracotta text-[10.5px] font-bold border border-terracotta/30">
+                    🎯 Ubicar
+                  </button>
+                </div>
+              </div>
+
+              <!-- PESTAÑA 1: CONVERSOR FOTO -> JACQUARD MEJORADO -->
+              <div data-studio-panel="convert" class="flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span id="img-upload-status" class="text-muted truncate">Sube una foto o créala en ✨ IA NVIDIA</span>
+                </div>
+
+                <!-- Vista Comparativa Antes / Después -->
+                <div id="img-before-after-wrap" class="hidden grid grid-cols-2 gap-2 bg-white/80 border border-sand rounded-xl p-2">
+                  <div class="flex flex-col items-center gap-1">
+                    <span class="text-[9.5px] font-bold uppercase text-muted">Original / Recorte</span>
+                    <canvas id="img-compare-orig" width="96" height="96" class="rounded border border-sand bg-[#EFEAE1]"></canvas>
+                  </div>
+                  <div class="flex flex-col items-center gap-1">
+                    <span class="text-[9.5px] font-bold uppercase text-terracotta">Píxel Jacquard</span>
+                    <canvas id="img-compare-knit" width="96" height="96" class="rounded border border-sand bg-[#EFEAE1]"></canvas>
+                  </div>
+                </div>
+
+                <div id="img-convert-controls" class="hidden flex flex-col gap-2">
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Puntos Ancho</span>
+                      <select id="img-cols-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="16">16 pts</option>
+                        <option value="24">24 pts</option>
+                        <option value="32" selected>32 pts</option>
+                        <option value="40">40 pts</option>
+                        <option value="48">48 pts</option>
+                        <option value="56">56 pts</option>
+                        <option value="64">64 pts</option>
+                      </select>
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Ovillos</span>
+                      <select id="img-colors-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="exact" selected>Sin límite (Real)</option>
+                        <option value="64">64 ovillos</option>
+                        <option value="48">48 ovillos</option>
+                        <option value="32">32 ovillos</option>
+                        <option value="24">24 ovillos</option>
+                        <option value="16">16 ovillos</option>
+                        <option value="12">12 (Intarsia)</option>
+                        <option value="8">8 ovillos</option>
+                        <option value="6">6 ovillos</option>
+                        <option value="5">5 (Fair Isle)</option>
+                        <option value="4">4 (Jacquard)</option>
+                        <option value="3">3 ovillos</option>
+                        <option value="2">2 (Bicolor)</option>
+                      </select>
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Paleta</span>
+                      <select id="img-mode-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="extract" selected>De la foto (Lab)</option>
+                        <option value="current">Mis ovillos</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Muestreo</span>
+                      <select id="img-sampling-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="photo" selected>Foto suave</option>
+                        <option value="pixel_art">Pixel-Art nítido</option>
+                      </select>
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Degradado</span>
+                      <select id="img-dither-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="sharp">Plano</option>
+                        <option value="dither_soft" selected>Suave</option>
+                        <option value="dither_full">Tramado</option>
+                      </select>
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Nitidez</span>
+                      <select id="img-sharpness-select" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="off">Suave</option>
+                        <option value="medium" selected>Media</option>
+                        <option value="high">Alta</option>
+                      </select>
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span>Máx col/fila</span>
+                      <select id="img-max-row-colors" class="bg-white border border-sand rounded-lg px-1.5 py-1 text-[11px] text-charcoal font-medium">
+                        <option value="0" selected>Sin límite</option>
+                        <option value="2">2 (Fair Isle)</option>
+                        <option value="3">3 col/fila</option>
+                        <option value="4">4 col/fila</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span class="flex justify-between"><span>Contraste</span><strong id="img-contrast-label" class="text-charcoal">+10%</strong></span>
+                      <input id="img-contrast-slider" type="range" min="-40" max="60" step="2" value="10" class="accent-terracotta w-full">
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span class="flex justify-between"><span>Saturación</span><strong id="img-sat-label" class="text-charcoal">+12%</strong></span>
+                      <input id="img-saturation-slider" type="range" min="-50" max="80" step="2" value="12" class="accent-indigoYarn w-full">
+                    </label>
+                    <label class="flex items-center gap-1.5 text-[10.5px] font-semibold text-charcoal cursor-pointer">
+                      <input type="checkbox" id="img-despeckle-chk" checked class="accent-terracotta rounded">
+                      <span>Limpiar motas 1p</span>
+                    </label>
+                  </div>
+
+                  <div id="img-detail-stats" class="text-[10px] font-semibold text-indigoYarn bg-white/80 border border-sand rounded-lg px-2.5 py-1 flex items-center justify-between gap-2">
+                    <span>Listo para procesar</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PESTAÑA 2: RECORTE DE FONDO (Lab + Sobel + Geodésica) -->
+              <div data-studio-panel="bg" class="hidden flex flex-col gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-[10px] font-bold uppercase tracking-wider text-terracotta">Recorte Inteligente</span>
+                  <select id="img-bg-remove-mode" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs text-charcoal font-semibold">
+                    <option value="off" selected>Foto original</option>
+                    <option value="smart_subject">Inteligente (Protege objeto)</option>
+                    <option value="auto_edges">Auto bordes</option>
+                    <option value="color_key">Quitar color global</option>
+                  </select>
+                </div>
+
+                <div id="img-bg-controls-row" class="hidden flex flex-col gap-2">
+                  <div class="bg-white/90 border border-sand rounded-xl p-2 flex flex-col gap-1.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1">
+                      <div class="inline-flex bg-linen p-0.5 rounded-lg border border-sand">
+                        <button type="button" data-bg-view="cutout" class="bg-view-btn px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-charcoal shadow-sm">Objeto</button>
+                        <button type="button" data-bg-view="overlay" class="bg-view-btn px-2 py-0.5 rounded-md text-[10px] font-bold text-muted">Máscara</button>
+                      </div>
+                      <div class="flex items-center gap-1 flex-wrap">
+                        <button type="button" data-bg-brush="protect" class="bg-brush-btn px-2 py-0.5 rounded-lg border text-[10px] font-bold bg-emerald-600 text-white border-emerald-600">Proteger</button>
+                        <button type="button" data-bg-brush="erase" class="bg-brush-btn px-2 py-0.5 rounded-lg border text-[10px] font-bold bg-white text-charcoal border-sand">Quitar</button>
+                        <button type="button" data-bg-brush="eyedropper" class="bg-brush-btn px-2 py-0.5 rounded-lg border text-[10px] font-bold bg-white text-charcoal border-sand" title="Gotero de fondo">💧</button>
+                        <button type="button" id="btn-bg-zoom-out" class="px-1.5 py-0.5 rounded border border-sand bg-linen text-[10px] font-bold">−</button>
+                        <button type="button" id="btn-bg-zoom-in" class="px-1.5 py-0.5 rounded border border-sand bg-linen text-[10px] font-bold">+</button>
+                        <button type="button" id="btn-bg-undo" class="px-1.5 py-0.5 rounded border border-sand bg-linen text-[10px] font-bold disabled:opacity-40">↶</button>
+                        <button type="button" id="btn-bg-redo" class="px-1.5 py-0.5 rounded border border-sand bg-linen text-[10px] font-bold disabled:opacity-40">↷</button>
+                        <button type="button" id="btn-bg-reset-mask" class="px-1.5 py-0.5 rounded border border-sand bg-linen text-[10px] font-semibold">↺</button>
+                      </div>
+                    </div>
+                    <div class="relative w-full rounded-lg border border-sand/80 overflow-hidden flex items-center justify-center bg-[#EFEAE1] p-1">
+                      <canvas id="img-bg-preview-canvas" class="max-w-full max-h-[180px] w-auto h-auto rounded cursor-crosshair canvas-touch block transition-transform"></canvas>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[10px] text-muted">
+                      <span id="img-bg-brush-hint" class="truncate">Pinta en verde para salvar</span>
+                      <label class="flex items-center gap-1 shrink-0 font-semibold">
+                        <span>Pincel</span>
+                        <input id="img-bg-brush-size" type="range" min="4" max="26" step="1" value="10" class="w-16 accent-emerald-600">
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span class="flex justify-between"><span>Tolerancia</span><strong id="img-bg-tol-label" class="text-charcoal">26</strong></span>
+                      <input id="img-bg-tolerance" type="range" min="5" max="75" step="1" value="26" class="accent-terracotta w-full">
+                    </label>
+                    <label class="flex flex-col gap-0.5 text-[10px] font-semibold text-muted">
+                      <span class="flex justify-between"><span>Protección</span><strong id="img-bg-protect-label" class="text-emerald-700">60%</strong></span>
+                      <input id="img-bg-protect" type="range" min="0" max="100" step="2" value="60" class="accent-emerald-600 w-full">
+                    </label>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-1.5 bg-white/80 px-2 py-1 rounded-lg border border-sand">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <input type="color" id="img-bg-color-picker" value="#FFFFFF" class="w-5 h-5 rounded-full shrink-0">
+                      <span id="img-bg-color-badge" class="text-[10px] font-bold text-charcoal truncate">Auto bordes</span>
+                    </div>
+                    <button type="button" id="btn-bg-color-auto" class="px-1.5 py-0.5 rounded bg-linen border border-sand text-[10px] font-semibold">Auto</button>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-charcoal">
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="img-bg-keep-main" checked class="accent-emerald-600 rounded"><span>Objeto principal</span></label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="img-bg-trim" checked class="accent-terracotta rounded"><span>Auto-recortar</span></label>
+                    <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" id="img-bg-halo" checked class="accent-terracotta rounded"><span>Limpiar halo</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PESTAÑA 3: AGENTE IA NVIDIA NIM (4 Skills Ad-Hoc) -->
+              <div data-studio-panel="ai" class="hidden flex flex-col gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <input id="nvidia-motif-prompt" type="text" placeholder="Ej: zorrito patagónico con bufanda, colibrí, estrella andina..." class="flex-1 min-w-[160px] bg-white border border-sand rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigoYarn">
+                  <select id="nvidia-art-style" title="Estilo de ilustración" class="bg-white border border-sand rounded-lg px-2 py-1.5 text-[11px] font-semibold">
+                    <option value="flat_knit" selected>Ilustración</option>
+                    <option value="pixel_folk">Folk / Nórdico</option>
+                    <option value="silhouette">Silueta 2-3 col</option>
+                  </select>
+                  <select id="nvidia-motif-size" title="Resolución en puntos" class="bg-white border border-sand rounded-lg px-2 py-1.5 text-[11px] font-semibold">
+                    <option value="auto" selected>Auto</option>
+                    <option value="16">16p</option>
+                    <option value="24">24p</option>
+                    <option value="32">32p</option>
+                    <option value="48">48p</option>
+                  </select>
+                  <select id="nvidia-motif-colors" title="Cantidad de colores" class="bg-white border border-sand rounded-lg px-2 py-1.5 text-[11px] font-semibold">
+                    <option value="3">3 col</option>
+                    <option value="4" selected>4 col</option>
+                    <option value="6">6 col</option>
+                  </select>
+                </div>
+
+                <!-- 4 Skills NVIDIA en Botones Claros con Iconos -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <button type="button" id="btn-nvidia-create-art" title="Crea una ilustración vectorial IA y la convierte a puntos Jacquard" class="py-1.5 px-2 rounded-lg bg-terracotta hover:bg-terracotta-dark text-white text-[11px] font-bold transition">
+                    🎨 Crear Imagen→Punto
+                  </button>
+                  <button type="button" id="btn-nvidia-analyze" title="Inspecciona la foto subida con NVIDIA Vision y sugiere ajustes" class="py-1.5 px-2 rounded-lg bg-indigoYarn hover:bg-indigoYarn-dark text-white text-[11px] font-bold transition">
+                    🔍 Optimizar Foto
+                  </button>
+                  <button type="button" id="btn-nvidia-generate" title="Genera gráfico simétrico directo en la cuadrícula" class="py-1.5 px-2 rounded-lg bg-white hover:bg-sand/40 border border-sand text-charcoal text-[11px] font-bold transition">
+                    🧶 Gráfico Simétrico
+                  </button>
+                  <button type="button" id="btn-nvidia-advisor" title="Calcula montaje, sisas y estrategia de hebras" class="py-1.5 px-2 rounded-lg bg-white hover:bg-sand/40 border border-sand text-charcoal text-[11px] font-bold transition">
+                    📐 Guía Tejido
+                  </button>
+                </div>
+
+                <div id="nvidia-ai-output" class="hidden bg-white/95 border border-sand rounded-lg p-2"></div>
+              </div>
+            </div>
+
+            <!-- Controles de Desplazamiento -->
+            <div class="flex items-center justify-between bg-linen/70 px-3 py-1 rounded-xl border border-sand text-xs">
+              <span class="text-[10.5px] font-semibold text-muted">Mover:</span>
+              <div class="flex items-center gap-1">
+                <button type="button" id="ed-shift-left" class="w-7 h-6 rounded bg-white border border-sand hover:bg-linen font-bold">←</button>
+                <button type="button" id="ed-shift-up" class="w-7 h-6 rounded bg-white border border-sand hover:bg-linen font-bold">↑</button>
+                <button type="button" id="ed-shift-down" class="w-7 h-6 rounded bg-white border border-sand hover:bg-linen font-bold">↓</button>
+                <button type="button" id="ed-shift-right" class="w-7 h-6 rounded bg-white border border-sand hover:bg-linen font-bold">→</button>
+              </div>
+            </div>
+
+            <div id="editor-scroll-box" class="flex items-center justify-center bg-linen rounded-xl border border-sand p-2.5 overflow-auto max-h-[540px]">
+              <canvas id="editor-canvas" class="rounded-lg shadow-sm bg-white cursor-crosshair canvas-touch"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Proporción y Consumo -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-muted">Consumo de Lanas</h3>
+            <div class="flex items-center gap-2">
+              <span id="technique-suggestion-badge" class="text-[10px] font-bold bg-indigoYarn/10 text-indigoYarn px-2 py-0.5 rounded-full">Sugerido: Fair Isle</span>
+              <span id="yarn-total-summary" class="text-[11px] font-bold text-charcoal">~540 g · 1215 m</span>
+            </div>
+          </div>
+          <div id="yarn-proportion-bar" class="w-full h-3 rounded-full overflow-hidden flex border border-black/10 mb-2"></div>
+          <div id="yarn-proportion-legend" class="flex flex-wrap gap-x-4 gap-y-1 text-xs"></div>
+        </section>
+      </section>
+
+      <!-- ===================================================================
+           PANEL DERECHO: Ovillos, Matching Comercial ΔE, Carta y 48 Plantillas
+           =================================================================== -->
+      <aside class="lg:col-span-3 flex flex-col gap-3.5">
+
+        <!-- 4. Ovillos del Jacquard -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-1.5 mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-muted truncate">Ovillos</h2>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="btn-rotate-jacquard" title="Rotar colores" class="text-[11px] px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand font-semibold">↻</button>
+              <button type="button" id="btn-invert-jacquard" title="Invertir fondo y color 1" class="text-[11px] px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand font-semibold">⇄</button>
+              <button type="button" data-collapse-target="section-colors-body" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal">−</button>
+            </div>
+          </div>
+
+          <div id="section-colors-body">
+            <div id="jacquard-slots" class="grid grid-cols-5 gap-1.5 mb-2"></div>
+            <p id="jacquard-slots-note" class="hidden text-[10px] text-muted bg-linen/70 border border-sand rounded-lg px-2 py-1 mb-2 leading-snug"></p>
+
+            <div id="commercial-yarn-matches" class="bg-linen/80 border border-sand rounded-xl p-2 mb-2"></div>
+
+            <label class="flex items-center gap-2 text-[11px] text-charcoal font-medium cursor-pointer bg-linen/70 p-2 rounded-xl border border-sand mb-2.5">
+              <input type="checkbox" id="toggle-sync-bg" checked class="accent-terracotta rounded">
+              <span>Sincronizar fondo con cuerpo</span>
+            </label>
+
+            <div class="border-t border-sand/70 pt-2 mb-2.5">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[10.5px] font-bold text-muted uppercase tracking-wider">Carta de Lanas</span>
+                <input type="color" id="custom-yarn-picker" value="#2B3F5C" class="w-5 h-5 rounded-full" title="Color personalizado">
+              </div>
+              <div id="swatch-family-tabs" class="flex flex-wrap gap-1 mb-2"></div>
+              <div id="swatch-grid" class="grid grid-cols-6 gap-1.5"></div>
+            </div>
+
+            <div class="border-t border-sand/70 pt-2">
+              <span class="block text-[10.5px] font-bold text-muted uppercase tracking-wider mb-1.5">Paletas</span>
+              <div id="preset-palettes-grid" class="grid grid-cols-2 gap-1.5"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Galería de 48 Plantillas -->
+        <section class="bg-cream rounded-2xl border border-sand p-3.5 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 id="template-gallery-title" class="text-xs font-bold uppercase tracking-wider text-muted truncate">Plantillas (<span id="template-count">48</span>)</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span id="badge-template-collapsed" class="hidden text-[10px] font-semibold bg-terracotta/10 text-terracotta px-2 py-0.5 rounded-full max-w-[110px] truncate">Estrella Nórdica</span>
+              <button type="button" data-collapse-target="section-templates-body" data-collapse-badge="badge-template-collapsed" class="collapse-toggle w-6 h-6 rounded-lg bg-linen hover:bg-sand/70 border border-sand flex items-center justify-center text-xs font-bold text-charcoal">−</button>
+            </div>
+          </div>
+
+          <div id="section-templates-body">
+            <div class="relative mb-2">
+              <input id="search-template" type="search" placeholder="Buscar diseño..." class="w-full pl-7 pr-2.5 py-1.5 rounded-xl bg-linen/70 border border-sand text-xs text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-terracotta">
+              <svg class="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
+            </div>
+
+            <div id="template-filters" class="flex flex-wrap gap-1 mb-2">
+              <button type="button" data-cat="all" class="cat-btn active px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Todas</button>
+              <button type="button" data-cat="nordico" class="cat-btn px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Nórdico</button>
+              <button type="button" data-cat="naturaleza" class="cat-btn px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Naturaleza</button>
+              <button type="button" data-cat="geometrico" class="cat-btn px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Geom.</button>
+              <button type="button" data-cat="andino" class="cat-btn px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Andino</button>
+              <button type="button" data-cat="clasico" class="cat-btn px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition">Clásico</button>
+            </div>
+
+            <label class="flex items-center gap-1.5 text-[10px] text-muted mb-2 cursor-pointer select-none">
+              <input type="checkbox" id="toggle-gallery-active-pal" class="accent-terracotta rounded">
+              <span>Ver con mis ovillos activos</span>
+            </label>
+
+            <div id="template-gallery" class="grid grid-cols-2 gap-2 max-h-[380px] overflow-y-auto pr-1"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- MODALES -->
+  <div id="knitting-mode-modal" class="hidden fixed inset-0 z-50 bg-charcoal/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-sand flex flex-wrap items-center justify-between gap-2 bg-linen">
+        <div>
+          <h2 class="font-serif text-lg font-bold text-charcoal">Modo Tejido Paso a Paso</h2>
+          <p id="knit-mode-row-badge" class="text-xs font-bold text-terracotta">Fila 1 de 16</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="knit-mode-direction" class="bg-white border border-sand rounded-lg px-2 py-1 text-xs font-semibold">
+            <option value="circular">Circular (Der→Izq)</option>
+            <option value="flat">Plano (Ida y Vuelta)</option>
+          </select>
+          <label class="flex items-center gap-1.5 text-xs font-semibold cursor-pointer bg-white px-2.5 py-1 rounded-lg border border-sand">
+            <input type="checkbox" id="knit-mode-wakelock" class="accent-indigoYarn rounded">
+            <span>Pantalla encendida</span>
+          </label>
+          <button type="button" id="btn-close-knitting-mode" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+        </div>
+      </div>
+      <div class="p-4 overflow-y-auto flex-1 space-y-3">
+        <div id="knit-mode-instructions" class="flex flex-wrap gap-2 bg-linen/70 p-3 rounded-xl border border-sand"></div>
+        <div id="knit-mode-float-warn" class="hidden bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2 text-xs font-semibold"></div>
+        <div class="flex justify-center bg-linen rounded-xl border border-sand p-3 overflow-auto">
+          <canvas id="knit-mode-canvas" class="max-w-full h-auto rounded shadow-sm"></canvas>
+        </div>
+      </div>
+      <div class="px-4 py-3 border-t border-sand bg-linen flex items-center justify-between gap-2">
+        <button type="button" id="knit-mode-reset" class="px-3 py-2 rounded-xl bg-white border border-sand text-xs font-bold">Fila 1</button>
+        <div class="flex items-center gap-2">
+          <button type="button" id="knit-mode-prev" class="px-4 py-2 rounded-xl bg-white border border-sand text-xs font-bold">← Anterior</button>
+          <button type="button" id="knit-mode-next" class="px-5 py-2 rounded-xl bg-terracotta text-white text-xs font-bold shadow-sm">Siguiente →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="swatches-modal" class="hidden fixed inset-0 z-50 bg-charcoal/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-sand flex items-center justify-between bg-linen">
+        <h2 class="font-serif text-lg font-bold">Mis Muestras</h2>
+        <button type="button" id="btn-close-swatches" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-4">
+        <form id="swatch-form" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-linen/70 p-3 rounded-xl border border-sand text-xs">
+          <input id="sw-name" type="text" required placeholder="Nombre muestra..." class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+          <input id="sw-brand" type="text" placeholder="Marca / Lana..." class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+          <input id="sw-needle" type="text" placeholder="Palillo mm (ej: 4.0)" class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+          <select id="sw-weight" class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+            <option value="fine">Fina</option>
+            <option value="medium" selected>Media / DK</option>
+            <option value="chunky">Gruesa</option>
+          </select>
+          <input id="sw-sts10" type="number" step="0.5" value="22" placeholder="Pts / 10 cm" class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+          <input id="sw-rows10" type="number" step="0.5" value="28" placeholder="Filas / 10 cm" class="bg-white border border-sand rounded-lg px-2.5 py-1.5">
+          <label class="sm:col-span-2 flex items-center justify-between bg-white border border-sand rounded-lg px-2.5 py-1.5 cursor-pointer">
+            <span class="text-muted">Foto opcional:</span>
+            <input id="swatch-photo-input" type="file" accept="image/*" class="text-[11px]">
+          </label>
+          <button type="submit" class="sm:col-span-2 py-2 rounded-xl bg-terracotta text-white font-bold">Guardar Muestra</button>
+        </form>
+        <div id="swatches-list" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ruler-modal" class="hidden fixed inset-0 z-50 bg-charcoal/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-lg w-full p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-sand pb-2">
+        <h2 class="font-serif text-lg font-bold">Calibrar Regla (85.6 mm)</h2>
+        <button type="button" id="btn-close-ruler" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+      </div>
+      <p class="text-xs text-muted">Ajusta el recuadro al tamaño exacto de una tarjeta bancaria (85.6 mm).</p>
+      <div class="flex flex-col items-center justify-center bg-linen border border-sand rounded-xl p-4 overflow-x-auto">
+        <div id="ruler-calibration-card" style="width: 324px;" class="h-44 rounded-xl bg-gradient-to-br from-indigoYarn to-charcoal text-white p-4 flex flex-col justify-between shadow-lg shrink-0">
+          <div class="text-xs font-bold opacity-80">TARJETA ESTÁNDAR</div>
+          <div class="text-center font-mono text-sm font-bold" id="ruler-cal-px-label">37.8 px/cm</div>
+          <div class="text-[10px] opacity-70">85.6 mm</div>
+        </div>
+      </div>
+      <input id="ruler-cal-slider" type="range" min="180" max="540" step="1" value="324" class="w-full accent-terracotta">
+      <button type="button" id="btn-save-ruler-cal" class="w-full py-2 rounded-xl bg-terracotta text-white text-xs font-bold">Guardar y Activar Regla</button>
+    </div>
+  </div>
+
+  <div id="projects-modal" class="hidden fixed inset-0 z-50 bg-charcoal/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-sand flex items-center justify-between bg-linen">
+        <h2 class="font-serif text-lg font-bold">Proyectos Guardados</h2>
+        <button type="button" id="btn-close-projects" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3">
+        <div class="flex flex-wrap gap-2">
+          <input id="project-name-input" type="text" placeholder="Nombre del proyecto..." class="flex-1 min-w-[180px] bg-white border border-sand rounded-xl px-3 py-1.5 text-xs font-semibold">
+          <button type="button" id="btn-save-project" class="px-3.5 py-1.5 rounded-xl bg-terracotta text-white text-xs font-bold">Guardar</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="btn-export-json" class="px-3 py-1.5 rounded-xl bg-white border border-sand text-xs font-semibold">Exportar .JSON</button>
+          <input id="import-json-input" type="file" accept=".json,application/json" class="hidden">
+          <button type="button" id="btn-import-json" class="px-3 py-1.5 rounded-xl bg-white border border-sand text-xs font-semibold">Importar .JSON</button>
+        </div>
+        <div id="projects-list" class="space-y-2 pt-2 border-t border-sand"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="export-modal" class="hidden fixed inset-0 z-50 bg-charcoal/70 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-md w-full p-4 space-y-3">
+      <div class="flex items-center justify-between border-b border-sand pb-2">
+        <h2 class="font-serif text-lg font-bold">Exportar Patrón</h2>
+        <button type="button" id="btn-close-export" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+      </div>
+      <div class="space-y-2 text-xs">
+        <button type="button" id="btn-export-print-pdf" class="w-full py-2.5 px-3 rounded-xl bg-terracotta text-white font-bold text-left flex items-center justify-between">
+          <span>📄 Ficha PDF / Imprimir (Medidas, filas y gramos)</span><span>→</span>
+        </button>
+        <button type="button" id="btn-download-sweater" class="w-full py-2.5 px-3 rounded-xl bg-indigoYarn text-white font-bold text-left flex items-center justify-between">
+          <span>🖼️ PNG HD de la Prenda</span><span>→</span>
+        </button>
+        <button type="button" id="btn-export-chart-png" class="w-full py-2.5 px-3 rounded-xl bg-white border border-sand font-bold text-left flex items-center justify-between">
+          <span>📊 PNG Gráfico Numerado + Símbolos</span><span>→</span>
+        </button>
+        <button type="button" id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-white border border-sand font-bold text-left flex items-center justify-between">
+          <span>📑 Tabla CSV de Puntos</span><span>→</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="print-sheet-container" class="hidden"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
