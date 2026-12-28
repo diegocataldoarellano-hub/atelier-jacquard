@@ -56,28 +56,28 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
 
     const styleInstruction =
       style === 'pixel_folk'
-        ? 'Estilo folk nórdico/andino con formas geométricas limpias, bloques rectos y simetría artesanal.'
+        ? 'Estilo folk nórdico/andino con formas geométricas limpias, bloques bien balanceados y simetría artesanal.'
         : style === 'silhouette'
-          ? 'Estilo silueta de alto contraste (2-3 colores sólidos audaces, sin degradados ni texto).'
-          : 'Estilo ilustración vectorial plana moderna (colores sólidos vibrantes, contornos claros, cero texto, fondo transparente).';
+          ? 'Estilo silueta emblemática de alto contraste (2-4 colores sólidos audaces, proporción ancha/armónica, sin rectángulos vacíos).'
+          : 'Estilo ilustración infantil/textil plana moderna (colores cálidos vibrantes, ojos/detalles expresivos >= 10px, fondo transparente).';
 
-    const sysPrompt = `Eres ilustrador experto en diseño textil y pixel-to-knit.
-Crea una ilustración vectorial limpia lista para convertirse en patrón Jacquard tejido de 32×32 a 64×64 puntos.
-Devuelve ÚNICAMENTE un JSON válido con este formato exacto:
+    const sysPrompt = `Eres ilustrador vectorial profesional especializado en parches textiles y tejido Jacquard.
+Diseña primero la composición anatómica/geométrica y luego genera un SVG nítido e inconfundible en canvas 256×256 para convertir a puntos de lana.
+Devuelve ÚNICAMENTE un JSON válido:
 {
   "title": "Título breve en español",
-  "palette": ["#2B3F5C", "#C2593F", "#D49B35"],
-  "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>...</svg>",
-  "recommendedCols": 36,
+  "palette": ["#C2593F", "#FAF8F4", "#2B3F5C", "#E09F3E"],
+  "svg": "<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256' viewBox='0 0 256 256'>...</svg>",
+  "recommendedCols": 40,
   "recommendedColors": 5,
   "notes": "Consejo breve para convertir esta imagen a tejido"
 }
-REGLAS ESTRICTAS DEL SVG:
+REGLAS ESTRICTAS DE DIBUJO VECTORIAL:
 1. ${styleInstruction}
-2. Usa viewBox="0 0 256 256" SIN rectángulo de fondo (fondo transparente para poder ubicarlo libremente sobre cualquier chaleco).
-3. Usa formas sólidas expresivas (<path>, <circle>, <ellipse>, <polygon>, <rect>) bien proporcionadas centradas entre x=24..232 e y=24..232.
-4. Evita líneas más delgadas que 8px (para que se vean nítidas al convertir a puntos de lana).
-5. Paleta sugerida (puedes adaptarla al motivo): ${paletteHint}. Sin textos ni letras dentro del SVG.`;
+2. LIENZO 256×256 SIN RECTÁNGULO DE FONDO (fondo 100% transparente).
+3. SILUETA INCONFUNDIBLE: Ocupa generosamente la zona central (aprox x=32..224, y=28..228). Si dibujas un animal o personaje, incluye claramente cabeza, orejas/alas/cola distintivas, rostro con ojos bien visibles (radio >= 7px), contraste claro entre figura y detalles (ej. pecho/mejillas blancas, cuerpo terracota, bufanda azul, nariz oscura). NUNCA hagas solo un óvalo o rectángulo simple.
+4. Trazo mínimo >= 8px y máximo 10–18 formas limpias combinando <polygon>, <circle>, <ellipse> y <path> con buen balance visual. Evita atributos inventados o etiquetas sin cerrar.
+5. Usa colores con alto contraste (evita usar el mismo color en todo) inspirados en el motivo y opcionalmente esta paleta: ${paletteHint}. Sin textos.`;
 
     const models = [
       'nvidia/nemotron-3.5-lightning-30b-a3b',

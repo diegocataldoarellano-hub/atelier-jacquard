@@ -1,7 +1,19 @@
 import { hexToRgb, labDist, rgbToHex, rgbToLabValues, type RGB } from './color';
 import { prepareImageCanvasWithBgRemoval, renderBgPreviewCanvas } from './bgRemoval';
-import { pushEditorHistory, state } from '../state/store';
+import { invalidateRenderCaches, pushEditorHistory, state } from '../state/store';
 import type { DetailBoost, DitherMode, SamplingMode } from '../types/atelier';
+
+const SRGB_TO_LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const v = i / 255;
+  SRGB_TO_LIN[i] = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgbByte(lin: number): number {
+  const clamped = Math.max(0, Math.min(1, lin));
+  const s = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(s * 255)));
+}
 
 interface LabRGB extends RGB {
   L: number;
@@ -20,17 +32,24 @@ export function downsampleImageProgressive(
   targetH: number,
   samplingMode: SamplingMode = 'photo'
 ): Uint8ClampedArray {
-  const srcW = Math.max(1, img.naturalWidth || img.width);
-  const srcH = Math.max(1, img.naturalHeight || img.height);
+  const rawW = Math.max(1, img.naturalWidth || img.width);
+  const rawH = Math.max(1, img.naturalHeight || img.height);
+  const maxWork = 960;
+  const workScale = samplingMode === 'pixel_art' ? 1 : Math.min(1, maxWork / Math.max(rawW, rawH));
+  const srcW = Math.max(1, Math.round(rawW * workScale));
+  const srcH = Math.max(1, Math.round(rawH * workScale));
+
+  const tmp = document.createElement('canvas');
+  tmp.width = srcW;
+  tmp.height = srcH;
+  const tctx = tmp.getContext('2d')!;
+  tctx.imageSmoothingEnabled = samplingMode !== 'pixel_art';
+  tctx.imageSmoothingQuality = 'high';
+  tctx.drawImage(img, 0, 0, srcW, srcH);
+  const srcData = tctx.getImageData(0, 0, srcW, srcH).data;
+  const out = new Uint8ClampedArray(targetW * targetH * 4);
 
   if (samplingMode === 'pixel_art') {
-    const tmp = document.createElement('canvas');
-    tmp.width = srcW;
-    tmp.height = srcH;
-    const tctx = tmp.getContext('2d')!;
-    tctx.drawImage(img, 0, 0, srcW, srcH);
-    const srcData = tctx.getImageData(0, 0, srcW, srcH).data;
-    const out = new Uint8ClampedArray(targetW * targetH * 4);
     for (let r = 0; r < targetH; r++) {
       const sy = Math.min(srcH - 1, Math.floor(((r + 0.5) / targetH) * srcH));
       for (let c = 0; c < targetW; c++) {
@@ -46,34 +65,113 @@ export function downsampleImageProgressive(
     return out;
   }
 
-  let curW = Math.max(targetW, srcW);
-  let curH = Math.max(targetH, srcH);
-  let src: CanvasImageSource = img;
+  // Integración exacta por área en luz lineal (sRGB premultiplicado por alfa):
+  // conserva tonos piel/rojos vivos y evita halos oscuros en recortes PNG.
+  const scaleX = srcW / targetW;
+  const scaleY = srcH / targetH;
 
-  while (curW * 0.5 > targetW && curH * 0.5 > targetH) {
-    const nextW = Math.max(targetW, Math.round(curW * 0.5));
-    const nextH = Math.max(targetH, Math.round(curH * 0.5));
-    const stepCanvas = document.createElement('canvas');
-    stepCanvas.width = nextW;
-    stepCanvas.height = nextH;
-    const sctx = stepCanvas.getContext('2d')!;
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(src, 0, 0, nextW, nextH);
-    src = stepCanvas;
-    curW = nextW;
-    curH = nextH;
+  for (let r = 0; r < targetH; r++) {
+    const y0 = r * scaleY;
+    const y1 = Math.min(srcH, (r + 1) * scaleY);
+    const pyStart = Math.max(0, Math.floor(y0));
+    const pyEnd = Math.min(srcH - 1, Math.ceil(y1) - 1);
+
+    for (let c = 0; c < targetW; c++) {
+      const x0 = c * scaleX;
+      const x1 = Math.min(srcW, (c + 1) * scaleX);
+      const pxStart = Math.max(0, Math.floor(x0));
+      const pxEnd = Math.min(srcW - 1, Math.ceil(x1) - 1);
+
+      let linR = 0;
+      let linG = 0;
+      let linB = 0;
+      let alphaW = 0;
+      let totalArea = 0;
+
+      for (let py = pyStart; py <= pyEnd; py++) {
+        const wy = Math.min(y1, py + 1) - Math.max(y0, py);
+        if (wy <= 0) continue;
+        for (let px = pxStart; px <= pxEnd; px++) {
+          const wx = Math.min(x1, px + 1) - Math.max(x0, px);
+          if (wx <= 0) continue;
+          const area = wx * wy;
+          const sIdx = (py * srcW + px) * 4;
+          const af = srcData[sIdx + 3] / 255;
+          totalArea += area;
+          if (af > 0.02) {
+            const w = area * af;
+            linR += SRGB_TO_LIN[srcData[sIdx]] * w;
+            linG += SRGB_TO_LIN[srcData[sIdx + 1]] * w;
+            linB += SRGB_TO_LIN[srcData[sIdx + 2]] * w;
+            alphaW += w;
+          }
+        }
+      }
+
+      const dIdx = (r * targetW + c) * 4;
+      const coverage = totalArea > 0 ? alphaW / totalArea : 0;
+      if (alphaW <= 0 || coverage < 0.42) {
+        out[dIdx] = 0;
+        out[dIdx + 1] = 0;
+        out[dIdx + 2] = 0;
+        out[dIdx + 3] = 0;
+      } else {
+        out[dIdx] = linearToSrgbByte(linR / alphaW);
+        out[dIdx + 1] = linearToSrgbByte(linG / alphaW);
+        out[dIdx + 2] = linearToSrgbByte(linB / alphaW);
+        out[dIdx + 3] = 255;
+      }
+    }
   }
+  return out;
+}
 
-  const out = document.createElement('canvas');
-  out.width = targetW;
-  out.height = targetH;
-  const octx = out.getContext('2d')!;
-  octx.imageSmoothingEnabled = true;
-  octx.imageSmoothingQuality = 'high';
-  octx.clearRect(0, 0, targetW, targetH);
-  octx.drawImage(src, 0, 0, targetW, targetH);
-  return octx.getImageData(0, 0, targetW, targetH).data;
+// Filtro bilateral preservador de bordes: suaviza ruido de cámara sin borrar ojos ni contornos
+function applyBilateralGridSmooth(data: Uint8ClampedArray, cols: number, rows: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data);
+  const sigmaColorSq = 36 * 36;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const idx = (r * cols + c) * 4;
+      if (data[idx + 3] < 128) continue;
+      const cr = data[idx];
+      const cg = data[idx + 1];
+      const cb = data[idx + 2];
+
+      let wr = 0;
+      let wg = 0;
+      let wb = 0;
+      let wSum = 0;
+
+      for (let dr = -1; dr <= 1; dr++) {
+        const nr = r + dr;
+        if (nr < 0 || nr >= rows) continue;
+        for (let dc = -1; dc <= 1; dc++) {
+          const nc = c + dc;
+          if (nc < 0 || nc >= cols) continue;
+          const nIdx = (nr * cols + nc) * 4;
+          if (data[nIdx + 3] < 128) continue;
+          const dR = data[nIdx] - cr;
+          const dG = data[nIdx + 1] - cg;
+          const dB = data[nIdx + 2] - cb;
+          const colorDistSq = dR * dR * 0.3 + dG * dG * 0.55 + dB * dB * 0.15;
+          const spatialW = dr === 0 && dc === 0 ? 1.0 : dr === 0 || dc === 0 ? 0.65 : 0.4;
+          const w = spatialW * Math.exp(-colorDistSq / sigmaColorSq);
+          wr += data[nIdx] * w;
+          wg += data[nIdx + 1] * w;
+          wb += data[nIdx + 2] * w;
+          wSum += w;
+        }
+      }
+
+      if (wSum > 0) {
+        out[idx] = Math.round(wr / wSum);
+        out[idx + 1] = Math.round(wg / wSum);
+        out[idx + 2] = Math.round(wb / wSum);
+      }
+    }
+  }
+  return out;
 }
 
 export function applyToneAndDetailBoost(
@@ -302,9 +400,10 @@ export function buildQuantizedGridLab(
 
       if (strength > 0) {
         const chosen = paletteRgb[bestIdx];
-        const er = (p.r - chosen.r) * strength;
-        const eg = (p.g - chosen.g) * strength;
-        const eb = (p.b - chosen.b) * strength;
+        const maxE = 46;
+        const er = Math.max(-maxE, Math.min(maxE, (p.r - chosen.r) * strength));
+        const eg = Math.max(-maxE, Math.min(maxE, (p.g - chosen.g) * strength));
+        const eb = Math.max(-maxE, Math.min(maxE, (p.b - chosen.b) * strength));
         diffuse(r, c + dir, er, eg, eb, 7 / 16);
         diffuse(r + 1, c - dir, er, eg, eb, 3 / 16);
         diffuse(r + 1, c, er, eg, eb, 5 / 16);
@@ -318,12 +417,16 @@ export function buildQuantizedGridLab(
 // Absorbe motas aisladas de 1 punto para lograr un tejido limpio sin hebras imposibles
 function despeckleGrid(grid: number[][], rows: number, cols: number, protectZero: boolean) {
   const copy = grid.map((r) => r.slice());
-  for (let r = 1; r < rows - 1; r++) {
-    for (let c = 1; c < cols - 1; c++) {
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
       const cur = copy[r][c];
       if (protectZero && cur === 0) continue;
-      const nb = [copy[r - 1][c], copy[r + 1][c], copy[r][c - 1], copy[r][c + 1]];
-      if (nb.includes(cur)) continue; // conectado al menos a 1 vecino igual
+      const nb: number[] = [];
+      if (r > 0) nb.push(copy[r - 1][c]);
+      if (r < rows - 1) nb.push(copy[r + 1][c]);
+      if (c > 0) nb.push(copy[r][c - 1]);
+      if (c < cols - 1) nb.push(copy[r][c + 1]);
+      if (nb.includes(cur)) continue;
       const counts = new Map<number, number>();
       for (const n of nb) {
         if (protectZero && n === 0) continue;
@@ -441,16 +544,20 @@ export function processUploadedImageToGrid(): ProcessImageOutcome {
   }
 
   const sourceCanvas = prepared.canvas;
-  const cols = Math.max(8, Math.min(64, Number(state.imgTargetCols) || 32));
-  const stitchRatio = Math.max(0.8, Math.min(1.6, state.measurements.rowsPer10 / Math.max(4, state.measurements.stsPer10)));
+  const cols = Math.max(8, Math.min(96, Number(state.imgTargetCols) || 48));
+  const stitchRatio = Math.max(0.75, Math.min(1.6, state.measurements.rowsPer10 / Math.max(4, state.measurements.stsPer10)));
   const aspect = sourceCanvas.height / Math.max(1, sourceCanvas.width);
-  const rows = Math.max(8, Math.min(68, Math.round(cols * aspect * stitchRatio)));
+  const rows = Math.max(8, Math.min(112, Math.round(cols * aspect * stitchRatio)));
   const isExactMode = state.imgColorCount === 'exact';
   const k = isExactMode ? 0 : Math.max(2, Number(state.imgColorCount) || 16);
 
   const rawData = downsampleImageProgressive(sourceCanvas, cols, rows, state.imgSamplingMode);
+  const smoothed =
+    state.imgBilateralSmooth && state.imgSamplingMode !== 'pixel_art'
+      ? applyBilateralGridSmooth(rawData, cols, rows)
+      : rawData;
   const boosted = applyToneAndDetailBoost(
-    rawData,
+    smoothed,
     cols,
     rows,
     state.imgDetailBoost,
@@ -575,10 +682,9 @@ export function processUploadedImageToGrid(): ProcessImageOutcome {
     syncedBodyHex = state.zones.body;
   }
 
+  // CRITICAL FIX: solo oculta el color 0 sobre la prenda cuando existe transparencia real!
   state.hasCutoutBg = hasTransparency;
-  if (hasTransparency) {
-    state.motifPos.transparentBg = true;
-  }
+  state.motifPos.transparentBg = hasTransparency;
 
   if (state.activeJqSlot >= state.jqColors.length) state.activeJqSlot = 0;
   state.activeBrushHex = state.jqColors[state.activeJqSlot] || state.zones.body;
@@ -590,6 +696,7 @@ export function processUploadedImageToGrid(): ProcessImageOutcome {
   state.selectionRect = null;
   state.editorHistory = [];
   state.editorRedo = [];
+  invalidateRenderCaches(false, true);
   pushEditorHistory();
 
   const usedSet = new Set<number>();

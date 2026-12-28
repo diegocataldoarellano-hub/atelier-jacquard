@@ -2,7 +2,26 @@ import { ALL_GARMENT_TYPES, PLACEMENTS } from '../data/sweaters';
 import { buildAnalysisCanvas, buildImageAnalysis } from '../engine/bgRemoval';
 import { computeYarnProportionsAndWeights, suggestKnittingTechnique } from '../engine/knittingEngine';
 import { invalidateRenderCaches, pushEditorHistory, state } from '../state/store';
+import { syncPhotoControlsUI } from './editorUI';
 import { showToast } from './toast';
+
+function normalizeSvgForRaster(rawSvg: string): string {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(rawSvg, 'text/html');
+    const svgEl = doc.querySelector('svg');
+    if (svgEl) {
+      svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      if (!svgEl.getAttribute('viewBox')) svgEl.setAttribute('viewBox', '0 0 256 256');
+      if (!svgEl.getAttribute('width')) svgEl.setAttribute('width', '256');
+      if (!svgEl.getAttribute('height')) svgEl.setAttribute('height', '256');
+      return new XMLSerializer().serializeToString(svgEl);
+    }
+  } catch {
+    // Fallback al SVG original sanitizado
+  }
+  return rawSvg;
+}
 
 export function getApiBaseUrl(): string {
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -57,14 +76,15 @@ export function setupNvidiaStudioUI(
       if (!res.ok || !json.ok || !json.artwork?.svg) throw new Error(json.error || 'Error creando imagen');
 
       const art = json.artwork;
-      const svgBlob = new Blob([art.svg], { type: 'image/svg+xml;charset=utf-8' });
+      const safeSvg = normalizeSvgForRaster(art.svg);
+      const svgBlob = new Blob([safeSvg], { type: 'image/svg+xml;charset=utf-8' });
       const svgUrl = URL.createObjectURL(svgBlob);
 
       await new Promise<void>((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
           state.uploadedImage = img;
-          const previewCanvas = buildAnalysisCanvas(img, 320);
+          const previewCanvas = buildAnalysisCanvas(img, 400);
           state.uploadedPreviewCanvas = previewCanvas;
           state.uploadedAnalysis = buildImageAnalysis(previewCanvas);
           state.imgBgManualMask = new Int8Array(state.uploadedAnalysis.total);
@@ -74,11 +94,13 @@ export function setupNvidiaStudioUI(
           state.imgBgCustomColor = null;
           state.imgBgRemoveMode = 'off';
           const sizeVal = sizeSelect?.value;
-          const targetCols = sizeVal && sizeVal !== 'auto' ? Number(sizeVal) : Number(art.recommendedCols || 32);
-          state.imgTargetCols = Math.max(24, Math.min(64, targetCols));
+          const targetCols = sizeVal && sizeVal !== 'auto' ? Number(sizeVal) : Number(art.recommendedCols || 40);
+          state.imgTargetCols = Math.max(24, Math.min(96, targetCols));
           state.imgColorCount = Math.max(2, Math.min(16, Number(colorsSelect?.value || art.recommendedColors || 6)));
           state.imgColorMode = 'extract';
           state.imgDitherMode = 'sharp';
+          state.imgBilateralSmooth = false;
+          state.imgDespeckle = true;
           state.placement = 'big_center';
 
           const statusEl = document.getElementById('img-upload-status');
@@ -86,13 +108,7 @@ export function setupNvidiaStudioUI(
           document.getElementById('img-convert-controls')?.classList.remove('hidden');
           document.getElementById('btn-apply-big-center')?.classList.remove('hidden');
 
-          const colsSel = document.getElementById('img-cols-select') as HTMLSelectElement | null;
-          if (colsSel) colsSel.value = String(state.imgTargetCols);
-          const colSel = document.getElementById('img-colors-select') as HTMLSelectElement | null;
-          if (colSel) colSel.value = String(state.imgColorCount);
-          const bgSel = document.getElementById('img-bg-remove-mode') as HTMLSelectElement | null;
-          if (bgSel) bgSel.value = 'off';
-
+          syncPhotoControlsUI();
           onApplyPresetSync();
           onRunImagePipeline();
           URL.revokeObjectURL(svgUrl);
@@ -190,7 +206,7 @@ export function setupNvidiaStudioUI(
       `;
 
       document.getElementById('btn-apply-vision-opt')?.addEventListener('click', () => {
-        if (a.recommendedCols) state.imgTargetCols = Math.max(16, Math.min(64, Number(a.recommendedCols)));
+        if (a.recommendedCols) state.imgTargetCols = Math.max(16, Math.min(96, Number(a.recommendedCols)));
         if (a.recommendedColorsCount) state.imgColorCount = Math.max(2, Math.min(64, Number(a.recommendedColorsCount)));
         if (['off', 'smart_subject', 'auto_edges', 'color_key'].includes(a.recommendedBgMode)) {
           state.imgBgRemoveMode = a.recommendedBgMode;
@@ -202,11 +218,7 @@ export function setupNvidiaStudioUI(
         if (typeof a.recommendedMaxColorsPerRow === 'number') state.imgMaxColorsPerRow = a.recommendedMaxColorsPerRow;
         if (a.recommendedPlacement) state.placement = a.recommendedPlacement;
 
-        const colsSel = document.getElementById('img-cols-select') as HTMLSelectElement | null;
-        if (colsSel) colsSel.value = String(state.imgTargetCols);
-        const bgSel = document.getElementById('img-bg-remove-mode') as HTMLSelectElement | null;
-        if (bgSel) bgSel.value = state.imgBgRemoveMode;
-
+        syncPhotoControlsUI();
         onApplyPresetSync();
         onRunImagePipeline();
         showToast('Ajustes óptimos de NVIDIA Vision aplicados');

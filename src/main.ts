@@ -31,6 +31,8 @@ import {
 import { setupProjectsAndVariantsUI } from './ui/projectsUI';
 import { setupSwatchesAndRulerUI } from './ui/swatchesRulerUI';
 import { getCanvasCoords, showToast } from './ui/toast';
+import { setupTutorialUI } from './ui/tutorialUI';
+import { setupWindowManagerUI } from './ui/windowManager';
 
 const sweaterCanvas = document.getElementById('sweater-canvas') as HTMLCanvasElement;
 const editorCanvas = document.getElementById('editor-canvas') as HTMLCanvasElement;
@@ -134,7 +136,7 @@ function setLayoutMode(mode: LayoutMode) {
     sweaterCard.classList.remove('hidden');
     editorCard.classList.remove('hidden');
     swatchCard.classList.add('hidden');
-    grid.className = 'grid grid-cols-1 xl:grid-cols-2 gap-3.5';
+    grid.className = 'grid grid-cols-1 lg:grid-cols-2 gap-4';
   }
   renderAll();
 }
@@ -397,7 +399,7 @@ function setupMainEventListeners() {
 
   document.getElementById('btn-resample-to-measure')?.addEventListener('click', () => {
     if (!state.uploadedImage) return;
-    const needed = Math.max(12, Math.min(64, Math.round(state.motifPos.widthCm * (state.measurements.stsPer10 / 10))));
+    const needed = Math.max(12, Math.min(96, Math.round(state.motifPos.widthCm * (state.measurements.stsPer10 / 10))));
     state.imgTargetCols = needed;
     state.motifPos.matchGauge = true;
 
@@ -704,6 +706,8 @@ function setupMainEventListeners() {
 async function initApp() {
   state.rulerPxPerCm = loadRulerCalibration();
   setupMainEventListeners();
+  setupWindowManagerUI();
+  setupTutorialUI();
   setupEditorAndBgUI(editorCanvas, renderAll);
   setupKnittingModeUI(renderAll);
   setupSwatchesAndRulerUI(renderAll);

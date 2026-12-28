@@ -12,7 +12,7 @@ interface LabSample {
   w: number;
 }
 
-export function buildAnalysisCanvas(img: HTMLImageElement, maxSide = 320): HTMLCanvasElement {
+export function buildAnalysisCanvas(img: HTMLImageElement, maxSide = 400): HTMLCanvasElement {
   const nw = img.naturalWidth || img.width;
   const nh = img.naturalHeight || img.height;
   const scale = Math.min(1, maxSide / Math.max(1, nw, nh));
@@ -383,9 +383,64 @@ export function redoBgMask(): boolean {
   return true;
 }
 
+export function detectAutoBackdropProfile(analysis: ImageAnalysisData): {
+  hasNativeAlpha: boolean;
+  hasUniformBackdrop: boolean;
+  borderUniformity: number;
+  centerContrast: number;
+} {
+  const { w, h, total, L, A, B, baseAlpha } = analysis;
+  let alphaCount = 0;
+  for (let i = 0; i < total; i++) {
+    if (baseAlpha[i]) alphaCount++;
+  }
+  const hasNativeAlpha = alphaCount / Math.max(1, total) >= 0.03;
+  if (hasNativeAlpha) {
+    return { hasNativeAlpha: true, hasUniformBackdrop: false, borderUniformity: 1, centerContrast: 100 };
+  }
+
+  const borderPts: number[] = [];
+  for (let x = 0; x < w; x += 2) {
+    borderPts.push(x, (h - 1) * w + x);
+  }
+  for (let y = 2; y < h - 2; y += 2) {
+    borderPts.push(y * w, y * w + w - 1);
+  }
+  if (!borderPts.length) {
+    return { hasNativeAlpha: false, hasUniformBackdrop: false, borderUniformity: 0, centerContrast: 0 };
+  }
+
+  // Usar la mediana aproximada por clusters del borde para detectar fondo uniforme de estudio
+  const borderSeeds = detectBorderBackgroundSeeds(analysis, null);
+  const topSeeds = borderSeeds.slice(0, 2);
+  let uniformHits = 0;
+  for (const idx of borderPts) {
+    const d = minDistToLabSeeds(L[idx], A[idx], B[idx], topSeeds);
+    if (d <= 12) uniformHits++;
+  }
+  const borderUniformity = uniformHits / borderPts.length;
+
+  let contrastHits = 0;
+  let coreTotal = 0;
+  const x0 = Math.floor(w * 0.25);
+  const x1 = Math.ceil(w * 0.75);
+  const y0 = Math.floor(h * 0.22);
+  const y1 = Math.ceil(h * 0.78);
+  for (let y = y0; y < y1; y += 3) {
+    for (let x = x0; x < x1; x += 3) {
+      const idx = y * w + x;
+      coreTotal++;
+      if (minDistToLabSeeds(L[idx], A[idx], B[idx], topSeeds) > 18) contrastHits++;
+    }
+  }
+  const centerContrast = contrastHits / Math.max(1, coreTotal);
+  const hasUniformBackdrop = borderUniformity >= 0.84 && centerContrast >= 0.22;
+  return { hasNativeAlpha: false, hasUniformBackdrop, borderUniformity, centerContrast };
+}
+
 export function prepareImageCanvasWithBgRemoval(img: HTMLImageElement) {
   if (!state.uploadedAnalysis) {
-    const baseCanvas = state.uploadedPreviewCanvas || buildAnalysisCanvas(img, 320);
+    const baseCanvas = state.uploadedPreviewCanvas || buildAnalysisCanvas(img, 400);
     state.uploadedPreviewCanvas = baseCanvas;
     state.uploadedAnalysis = buildImageAnalysis(baseCanvas);
   }
@@ -395,7 +450,42 @@ export function prepareImageCanvasWithBgRemoval(img: HTMLImageElement) {
 
   if (mode === 'off') {
     state.lastBgPreviewData = null;
-    return { canvas: analysis.canvas, removedPct: 0, detectedHex: null as string | null, cropped: false, emptyError: false };
+    const hiCanvas = buildAnalysisCanvas(img, 960);
+    // Si la imagen original ya tiene fondo transparente PNG, recorta márgenes vacíos para no encoger el motivo
+    const hw = hiCanvas.width;
+    const hh = hiCanvas.height;
+    const hd = hiCanvas.getContext('2d')!.getImageData(0, 0, hw, hh).data;
+    let minX = hw;
+    let minY = hh;
+    let maxX = -1;
+    let maxY = -1;
+    let transCount = 0;
+    for (let y = 0; y < hh; y++) {
+      for (let x = 0; x < hw; x++) {
+        if (hd[(y * hw + x) * 4 + 3] < 128) {
+          transCount++;
+        } else {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (transCount > 0 && state.imgBgAutoTrim && maxX >= minX && maxY >= minY) {
+      const sx = Math.max(0, minX - 1);
+      const sy = Math.max(0, minY - 1);
+      const sw = Math.min(hw - sx, maxX - minX + 3);
+      const sh = Math.min(hh - sy, maxY - minY + 3);
+      if (sw < hw - 2 || sh < hh - 2) {
+        const croppedCanvas = document.createElement('canvas');
+        croppedCanvas.width = sw;
+        croppedCanvas.height = sh;
+        croppedCanvas.getContext('2d')!.drawImage(hiCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        return { canvas: croppedCanvas, removedPct: 0, detectedHex: null as string | null, cropped: true, emptyError: false };
+      }
+    }
+    return { canvas: hiCanvas, removedPct: 0, detectedHex: null as string | null, cropped: false, emptyError: false };
   }
 
   const manualMask = ensureManualMask(analysis);

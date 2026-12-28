@@ -35,8 +35,9 @@ export function findRowFloats(row: number[], threshold = 5): FloatSpan[] {
     const val = c < row.length ? row[c] ?? 0 : -999;
     if (val === runVal) continue;
     const len = c - runStart;
-    // Detecta hebra larga cuando hay más de `threshold` puntos del mismo color y la fila tiene al menos 2 colores
-    if (len > threshold && !(runStart === 0 && c === row.length)) {
+    // Ignora huecos transparentes del recorte y filas lisas de un solo color
+    const isTransparentCutout = state.hasCutoutBg && runVal === 0;
+    if (len > threshold && !isTransparentCutout && !(runStart === 0 && c === row.length)) {
       spans.push({ startCol: runStart, endCol: c - 1, length: len, colorIdx: runVal });
     }
     runStart = c;

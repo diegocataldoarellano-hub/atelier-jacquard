@@ -1,4 +1,5 @@
 import type {
+  ActiveToolWindow,
   BgBrushMode,
   BgPreviewView,
   BgRemoveMode,
@@ -14,6 +15,7 @@ import type {
   KnitDirection,
   LayoutMode,
   MotifRect,
+  PhotoPreset,
   SamplingMode,
   SelectionClipboard,
   SelectionRect,
@@ -86,9 +88,12 @@ export interface AppState {
   imgBrightness: number;
   imgContrast: number;
   imgSaturation: number;
+  imgBilateralSmooth: boolean;
   imgDespeckle: boolean;
   imgMaxColorsPerRow: number;
+  imgPreset: PhotoPreset;
   imgActiveStudioTab: StudioDrawerTab;
+  activeWindow: ActiveToolWindow;
   imgBgRemoveMode: BgRemoveMode;
   imgBgTolerance: number;
   imgBgObjectProtect: number;
@@ -208,18 +213,21 @@ export const state: AppState = {
   uploadedImage: null,
   uploadedPreviewCanvas: null,
   uploadedAnalysis: null,
-  imgTargetCols: 32,
+  imgTargetCols: 48,
   imgColorCount: 'exact',
   imgColorMode: 'extract',
-  imgDitherMode: 'dither_soft',
+  imgDitherMode: 'sharp',
   imgDetailBoost: 'medium',
   imgSamplingMode: 'photo',
-  imgBrightness: 0,
-  imgContrast: 10,
-  imgSaturation: 12,
+  imgBrightness: 2,
+  imgContrast: 8,
+  imgSaturation: 10,
+  imgBilateralSmooth: false,
   imgDespeckle: true,
   imgMaxColorsPerRow: 0,
+  imgPreset: 'photo_hd',
   imgActiveStudioTab: 'convert',
+  activeWindow: 'none',
   imgBgRemoveMode: 'off',
   imgBgTolerance: 26,
   imgBgObjectProtect: 60,

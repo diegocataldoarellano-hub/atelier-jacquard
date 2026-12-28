@@ -209,7 +209,7 @@ export function updateFreeMotifControlsUI() {
   const resampleBtn = document.getElementById('btn-resample-to-measure');
   if (resampleBtn) {
     if (state.uploadedImage && !state.motifPos.matchGauge) {
-      const neededPts = Math.max(12, Math.min(64, Math.round(state.motifPos.widthCm * (sts10 / 10))));
+      const neededPts = Math.max(12, Math.min(96, Math.round(state.motifPos.widthCm * (sts10 / 10))));
       resampleBtn.textContent = `Adaptar foto a ${neededPts} pts reales`;
       resampleBtn.classList.remove('hidden');
     } else {

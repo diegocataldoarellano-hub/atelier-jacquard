@@ -2,6 +2,7 @@ import { KNIT_SYMBOLS } from '../data/templates';
 import {
   buildAnalysisCanvas,
   buildImageAnalysis,
+  detectAutoBackdropProfile,
   ensureManualMask,
   paintBgStrokeSegment,
   pushBgMaskHistory,
@@ -28,7 +29,8 @@ import {
 } from '../engine/editorEngine';
 import { processUploadedImageToGrid } from '../engine/imageToKnit';
 import { invalidateRenderCaches, pushEditorHistory, state } from '../state/store';
-import type { EditorTool, StudioDrawerTab } from '../types/atelier';
+import type { EditorTool, PhotoPreset, StudioDrawerTab } from '../types/atelier';
+import { setActiveToolWindow } from './windowManager';
 import {
   buildJacquardSlotsUI,
   buildPlacementUI,
@@ -51,16 +53,63 @@ let panDragStart = { x: 0, y: 0, panX: 0, panY: 0 };
 
 export function setStudioDrawerTab(tab: StudioDrawerTab) {
   state.imgActiveStudioTab = tab;
-  document.querySelectorAll<HTMLButtonElement>('[data-studio-tab]').forEach((btn) => {
-    const active = btn.dataset.studioTab === tab;
-    btn.classList.toggle('bg-white', active);
-    btn.classList.toggle('text-charcoal', active);
-    btn.classList.toggle('shadow-sm', active);
-    btn.classList.toggle('text-muted', !active);
+  if (tab === 'bg') setActiveToolWindow('bg');
+  else if (tab === 'ai') setActiveToolWindow('ai');
+  else setActiveToolWindow('photo');
+}
+
+export function syncPhotoControlsUI() {
+  const setSel = (id: string, val: string) => {
+    const el = document.getElementById(id) as HTMLSelectElement | null;
+    if (el && Array.from(el.options).some((o) => o.value === val)) el.value = val;
+  };
+  setSel('img-cols-select', String(state.imgTargetCols));
+  setSel('img-colors-select', String(state.imgColorCount));
+  setSel('img-mode-select', state.imgColorMode);
+  setSel('img-sampling-select', state.imgSamplingMode);
+  setSel('img-dither-select', state.imgDitherMode);
+  setSel('img-sharpness-select', state.imgDetailBoost);
+  setSel('img-max-row-colors', String(state.imgMaxColorsPerRow));
+  setSel('img-bg-remove-mode', state.imgBgRemoveMode);
+
+  const brEl = document.getElementById('img-brightness-slider') as HTMLInputElement | null;
+  const brLbl = document.getElementById('img-brightness-label');
+  if (brEl) brEl.value = String(state.imgBrightness);
+  if (brLbl) brLbl.textContent = `${state.imgBrightness > 0 ? '+' : ''}${state.imgBrightness}%`;
+
+  const coEl = document.getElementById('img-contrast-slider') as HTMLInputElement | null;
+  const coLbl = document.getElementById('img-contrast-label');
+  if (coEl) coEl.value = String(state.imgContrast);
+  if (coLbl) coLbl.textContent = `${state.imgContrast > 0 ? '+' : ''}${state.imgContrast}%`;
+
+  const saEl = document.getElementById('img-saturation-slider') as HTMLInputElement | null;
+  const saLbl = document.getElementById('img-sat-label');
+  if (saEl) saEl.value = String(state.imgSaturation);
+  if (saLbl) saLbl.textContent = `${state.imgSaturation > 0 ? '+' : ''}${state.imgSaturation}%`;
+
+  const biChk = document.getElementById('img-bilateral-chk') as HTMLInputElement | null;
+  if (biChk) biChk.checked = state.imgBilateralSmooth;
+  const dsChk = document.getElementById('img-despeckle-chk') as HTMLInputElement | null;
+  if (dsChk) dsChk.checked = state.imgDespeckle;
+
+  document.querySelectorAll<HTMLButtonElement>('.photo-preset-btn').forEach((btn) => {
+    const active = btn.dataset.photoPreset === state.imgPreset;
+    btn.classList.toggle('bg-terracotta', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('border-terracotta', active);
+    btn.classList.toggle('bg-white', !active);
+    btn.classList.toggle('text-charcoal', !active);
+    btn.classList.toggle('border-sand', !active);
   });
-  document.querySelectorAll<HTMLElement>('[data-studio-panel]').forEach((panel) => {
-    panel.classList.toggle('hidden', panel.dataset.studioPanel !== tab);
-  });
+}
+
+function drawCheckerBg(ctx: CanvasRenderingContext2D, w: number, h: number, cell = 8) {
+  for (let y = 0; y < h; y += cell) {
+    for (let x = 0; x < w; x += cell) {
+      ctx.fillStyle = ((x / cell + y / cell) & 1) === 0 ? '#F4EFE7' : '#E5DDD0';
+      ctx.fillRect(x, y, cell, cell);
+    }
+  }
 }
 
 function renderBeforeAfterCompare(sourceCanvas?: HTMLCanvasElement) {
@@ -71,11 +120,11 @@ function renderBeforeAfterCompare(sourceCanvas?: HTMLCanvasElement) {
 
   wrap.classList.remove('hidden');
 
-  const size = 96;
+  const size = 136;
   origCanvas.width = size;
   origCanvas.height = size;
   const octx = origCanvas.getContext('2d')!;
-  octx.clearRect(0, 0, size, size);
+  drawCheckerBg(octx, size, size);
   const scale = Math.min(size / sourceCanvas.width, size / sourceCanvas.height);
   const dw = sourceCanvas.width * scale;
   const dh = sourceCanvas.height * scale;
@@ -84,7 +133,7 @@ function renderBeforeAfterCompare(sourceCanvas?: HTMLCanvasElement) {
   knitCanvas.width = size;
   knitCanvas.height = size;
   const kctx = knitCanvas.getContext('2d')!;
-  kctx.clearRect(0, 0, size, size);
+  drawCheckerBg(kctx, size, size);
   const rows = state.patternRows || 1;
   const cols = state.patternCols || 1;
   const cell = Math.min(size / cols, size / rows);
@@ -95,7 +144,7 @@ function renderBeforeAfterCompare(sourceCanvas?: HTMLCanvasElement) {
       const idx = state.patternGrid[r]?.[c] ?? 0;
       if (state.hasCutoutBg && idx === 0) continue;
       kctx.fillStyle = state.jqColors[idx] || state.zones.body;
-      kctx.fillRect(ox + c * cell, oy + r * cell, Math.ceil(cell), Math.ceil(cell));
+      kctx.fillRect(ox + c * cell, oy + r * cell, Math.ceil(cell + 0.2), Math.ceil(cell + 0.2));
     }
   }
 }
@@ -172,8 +221,9 @@ export function runImageProcessingPipeline(onUpdate: () => void) {
   if (res.syncedBodyHex) syncZoneInputs();
 
   const trChk = document.getElementById('toggle-motif-transparent') as HTMLInputElement | null;
-  if (trChk && res.hasTransparency) trChk.checked = true;
+  if (trChk) trChk.checked = state.motifPos.transparentBg;
 
+  syncPhotoControlsUI();
   renderBeforeAfterCompare(res.sourceCanvas);
 
   const statsEl = document.getElementById('img-detail-stats');
@@ -198,11 +248,79 @@ export function runImageProcessingPipeline(onUpdate: () => void) {
 }
 
 export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: () => void) {
-  // Pestañas del Estudio (Foto->Píxel | Quitar Fondo | Agente IA)
+  // Atajo opcional dentro de Editor
   document.querySelectorAll<HTMLButtonElement>('[data-studio-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       setStudioDrawerTab((btn.dataset.studioTab as StudioDrawerTab) || 'convert');
     });
+  });
+
+  // 4 Estílos Pro 1-clic en Foto -> Jacquard
+  const applyPhotoPreset = (preset: PhotoPreset) => {
+    state.imgPreset = preset;
+    if (preset === 'photo_hd') {
+      state.imgTargetCols = Math.max(40, state.imgTargetCols < 40 ? 48 : state.imgTargetCols);
+      state.imgColorCount = 'exact';
+      state.imgColorMode = 'extract';
+      state.imgSamplingMode = 'photo';
+      state.imgDitherMode = 'sharp';
+      state.imgDetailBoost = 'medium';
+      state.imgMaxColorsPerRow = 0;
+      state.imgBilateralSmooth = false;
+      state.imgDespeckle = false;
+      state.imgBrightness = 2;
+      state.imgContrast = 8;
+      state.imgSaturation = 10;
+    } else if (preset === 'intarsia') {
+      state.imgTargetCols = 40;
+      state.imgColorCount = 10;
+      state.imgColorMode = 'extract';
+      state.imgSamplingMode = 'photo';
+      state.imgDitherMode = 'sharp';
+      state.imgDetailBoost = 'medium';
+      state.imgMaxColorsPerRow = 0;
+      state.imgBilateralSmooth = true;
+      state.imgDespeckle = true;
+      state.imgBrightness = 2;
+      state.imgContrast = 12;
+      state.imgSaturation = 14;
+    } else if (preset === 'fair_isle') {
+      state.imgTargetCols = 36;
+      state.imgColorCount = 4;
+      state.imgColorMode = 'extract';
+      state.imgSamplingMode = 'photo';
+      state.imgDitherMode = 'sharp';
+      state.imgDetailBoost = 'high';
+      state.imgMaxColorsPerRow = 2;
+      state.imgBilateralSmooth = true;
+      state.imgDespeckle = true;
+      state.imgBrightness = 0;
+      state.imgContrast = 16;
+      state.imgSaturation = 14;
+    } else {
+      const nw = state.uploadedImage?.naturalWidth || 32;
+      state.imgTargetCols = nw <= 64 ? Math.max(12, nw) : 32;
+      state.imgColorCount = 'exact';
+      state.imgColorMode = 'extract';
+      state.imgSamplingMode = 'pixel_art';
+      state.imgDitherMode = 'sharp';
+      state.imgDetailBoost = 'off';
+      state.imgMaxColorsPerRow = 0;
+      state.imgBilateralSmooth = false;
+      state.imgDespeckle = false;
+      state.imgBrightness = 0;
+      state.imgContrast = 0;
+      state.imgSaturation = 0;
+    }
+    syncPhotoControlsUI();
+    if (state.uploadedImage) {
+      runImageProcessingPipeline(onUpdate);
+      showToast(`Estilo aplicado: ${preset === 'photo_hd' ? 'Foto HD' : preset === 'intarsia' ? 'Intarsia Limpia' : preset === 'fair_isle' ? 'Fair Isle Pro' : 'Pixel-Art Nítido'}`);
+    }
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('.photo-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyPhotoPreset((btn.dataset.photoPreset as PhotoPreset) || 'photo_hd'));
   });
 
   const updateEditorToolButtons = () => {
@@ -565,7 +683,7 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
       const img = new Image();
       img.onload = () => {
         state.uploadedImage = img;
-        const previewCanvas = buildAnalysisCanvas(img, 320);
+        const previewCanvas = buildAnalysisCanvas(img, 400);
         state.uploadedPreviewCanvas = previewCanvas;
         state.uploadedAnalysis = buildImageAnalysis(previewCanvas);
         state.imgBgManualMask = new Int8Array(state.uploadedAnalysis.total);
@@ -576,6 +694,49 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
         state.bgPreviewPanY = 0;
         state.lastBgPreviewData = null;
         state.imgBgCustomColor = null;
+
+        const backdrop = detectAutoBackdropProfile(state.uploadedAnalysis);
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+
+        if (nw <= 96 && nh <= 96) {
+          state.imgPreset = 'pixel_art';
+          state.imgTargetCols = Math.max(12, Math.min(64, nw));
+          state.imgColorCount = 'exact';
+          state.imgSamplingMode = 'pixel_art';
+          state.imgDetailBoost = 'off';
+          state.imgDitherMode = 'sharp';
+          state.imgBilateralSmooth = false;
+          state.imgBrightness = 0;
+          state.imgContrast = 0;
+          state.imgSaturation = 0;
+        } else {
+          state.imgPreset = 'photo_hd';
+          const estAspect = nh / Math.max(1, nw);
+          state.imgTargetCols = estAspect > 1.35 ? 36 : 48;
+          state.imgColorCount = 'exact';
+          state.imgSamplingMode = 'photo';
+          state.imgDetailBoost = 'medium';
+          state.imgDitherMode = 'sharp';
+          state.imgBilateralSmooth = false;
+          state.imgDespeckle = false;
+          state.imgBrightness = 2;
+          state.imgContrast = 8;
+          state.imgSaturation = 10;
+        }
+
+        if (backdrop.hasNativeAlpha) {
+          state.imgBgRemoveMode = 'off';
+        } else if (backdrop.hasUniformBackdrop) {
+          state.imgBgRemoveMode = 'smart_subject';
+          state.imgBgTolerance = 24;
+          state.imgBgObjectProtect = 68;
+          state.imgBgAutoTrim = true;
+          state.imgBgCleanHalo = true;
+        } else {
+          state.imgBgRemoveMode = 'off';
+        }
+
         document.getElementById('img-upload-status')!.textContent = file.name;
         document.getElementById('img-convert-controls')?.classList.remove('hidden');
         document.getElementById('btn-apply-big-center')?.classList.remove('hidden');
@@ -583,9 +744,17 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
         updateSweaterMetaUI();
         buildPlacementUI(onUpdate);
         updateBgRemoveUI(null);
-        setStudioDrawerTab('convert');
+        syncPhotoControlsUI();
+        setActiveToolWindow('photo');
         runImageProcessingPipeline(onUpdate);
-        showToast('Imagen lista: ajusta puntos, Fair Isle o Quitar Fondo');
+
+        if (backdrop.hasNativeAlpha) {
+          showToast('PNG transparente detectado y ajustado al sujeto');
+        } else if (backdrop.hasUniformBackdrop) {
+          showToast('Fondo uniforme quitado automáticamente (edítalo en ✂️ Fondo)');
+        } else {
+          showToast('Foto convertida en HD — prueba los estilos rápidos arriba');
+        }
       };
       img.onerror = () => showToast('No se pudo leer la imagen');
       img.src = String(e.target?.result || '');
@@ -595,7 +764,7 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
   });
 
   document.getElementById('img-cols-select')?.addEventListener('change', (e) => {
-    state.imgTargetCols = parseInt((e.target as HTMLSelectElement).value, 10) || 32;
+    state.imgTargetCols = parseInt((e.target as HTMLSelectElement).value, 10) || 48;
     runImageProcessingPipeline(onUpdate);
   });
   document.getElementById('img-colors-select')?.addEventListener('change', (e) => {
@@ -623,6 +792,10 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
     state.imgMaxColorsPerRow = parseInt((e.target as HTMLSelectElement).value, 10) || 0;
     runImageProcessingPipeline(onUpdate);
   });
+  document.getElementById('img-bilateral-chk')?.addEventListener('change', (e) => {
+    state.imgBilateralSmooth = (e.target as HTMLInputElement).checked;
+    runImageProcessingPipeline(onUpdate);
+  });
   document.getElementById('img-despeckle-chk')?.addEventListener('change', (e) => {
     state.imgDespeckle = (e.target as HTMLInputElement).checked;
     runImageProcessingPipeline(onUpdate);
@@ -636,6 +809,12 @@ export function setupEditorAndBgUI(editorCanvas: HTMLCanvasElement, onUpdate: ()
       runImageProcessingPipeline(onUpdate);
     });
   };
+  document.getElementById('img-brightness-slider')?.addEventListener('input', (e) => {
+    state.imgBrightness = parseInt((e.target as HTMLInputElement).value, 10) || 0;
+    const lbl = document.getElementById('img-brightness-label');
+    if (lbl) lbl.textContent = `${state.imgBrightness > 0 ? '+' : ''}${state.imgBrightness}%`;
+    scheduleToneReprocess();
+  });
   document.getElementById('img-contrast-slider')?.addEventListener('input', (e) => {
     state.imgContrast = parseInt((e.target as HTMLInputElement).value, 10) || 0;
     document.getElementById('img-contrast-label')!.textContent = `${state.imgContrast > 0 ? '+' : ''}${state.imgContrast}%`;

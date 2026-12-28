@@ -25,9 +25,9 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
   const badge = document.getElementById('editor-dims-badge');
   if (badge) badge.textContent = `${cols} pts × ${rows} filas`;
 
-  const baseMax = state.layout === 'split' ? 310 : 440;
-  const baseCell = Math.max(8, Math.min(28, Math.floor(baseMax / Math.max(cols, rows))));
-  const cell = Math.max(5, Math.round(baseCell * state.editorZoom));
+  const baseMax = state.layout === 'split' ? 380 : 540;
+  const baseCell = Math.max(6, Math.min(28, Math.floor(baseMax / Math.max(cols, rows))));
+  const cell = Math.max(4, Math.round(baseCell * state.editorZoom));
   const padLeft = 28;
   const padTop = 12;
   const padRight = 12;
@@ -86,8 +86,8 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
     }
   }
 
-  // Detector visual de hebras largas (floats > 5 puntos consecutivos)
-  if (state.showFloats) {
+  // Detector visual de hebras largas (floats > 5 puntos consecutivos; oculto en modo Foto HD >16 tonos)
+  if (state.showFloats && state.jqColors.length <= 16) {
     ctx.save();
     for (let r = 0; r < rows; r++) {
       const floats = findRowFloats(state.patternGrid[r] || [], 5);
@@ -118,11 +118,12 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
     ctx.restore();
   }
 
-  // Cuadrícula (más marcada cada 5 y 10)
+  // Cuadrícula (más marcada cada 5 y 10; suave en resoluciones altas para ver nítida la foto)
+  const fineAlpha = cell <= 7 ? 0.06 : 0.12;
   for (let c = 0; c <= cols; c++) {
     const x = padLeft + c * cell;
-    ctx.lineWidth = c % 10 === 0 ? 1.3 : 0.7;
-    ctx.strokeStyle = c % 10 === 0 ? 'rgba(54, 73, 102, 0.75)' : c % 5 === 0 ? 'rgba(54, 73, 102, 0.45)' : 'rgba(0,0,0,0.12)';
+    ctx.lineWidth = c % 10 === 0 ? 1.2 : 0.65;
+    ctx.strokeStyle = c % 10 === 0 ? 'rgba(54, 73, 102, 0.65)' : c % 5 === 0 ? 'rgba(54, 73, 102, 0.32)' : `rgba(0,0,0,${fineAlpha})`;
     ctx.beginPath();
     ctx.moveTo(x, padTop);
     ctx.lineTo(x, padTop + rows * cell);
@@ -131,9 +132,9 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
   for (let r = 0; r <= rows; r++) {
     const y = padTop + r * cell;
     const rowFromBottom = rows - r;
-    ctx.lineWidth = rowFromBottom % 10 === 0 ? 1.3 : 0.7;
+    ctx.lineWidth = rowFromBottom % 10 === 0 ? 1.2 : 0.65;
     ctx.strokeStyle =
-      rowFromBottom % 10 === 0 ? 'rgba(54, 73, 102, 0.75)' : rowFromBottom % 5 === 0 ? 'rgba(54, 73, 102, 0.45)' : 'rgba(0,0,0,0.12)';
+      rowFromBottom % 10 === 0 ? 'rgba(54, 73, 102, 0.65)' : rowFromBottom % 5 === 0 ? 'rgba(54, 73, 102, 0.32)' : `rgba(0,0,0,${fineAlpha})`;
     ctx.beginPath();
     ctx.moveTo(padLeft, y);
     ctx.lineTo(padLeft + cols * cell, y);
@@ -179,7 +180,7 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
   ctx.font = 'bold 9px Inter, sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  const rStep = rows > 28 ? 5 : rows > 18 ? 2 : 1;
+  const rStep = rows > 56 ? 10 : rows > 28 ? 5 : rows > 18 ? 2 : 1;
   for (let r = 0; r < rows; r++) {
     const num = rows - r;
     if (num === 1 || num === rows || num % rStep === 0) {
@@ -189,7 +190,7 @@ export function renderEditorCanvas(editorCanvas: HTMLCanvasElement, shapePreview
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const cStep = cols > 28 ? 5 : cols > 18 ? 2 : 1;
+  const cStep = cols > 56 ? 10 : cols > 28 ? 5 : cols > 18 ? 2 : 1;
   for (let c = 0; c < cols; c++) {
     const num = cols - c;
     if (num === 1 || num === cols || num % cStep === 0) {

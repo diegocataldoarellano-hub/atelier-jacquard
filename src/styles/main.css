@@ -9,12 +9,17 @@
   }
 }
 
+.studio-backdrop {
+  background-color: #FAF7F2;
+  background-image: radial-gradient(circle at 50% 35%, #FFFFFF 0%, #F4EFE6 100%);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #EFEAE1;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: #CFC6B8;

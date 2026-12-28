@@ -10,6 +10,8 @@ export type DitherMode = 'sharp' | 'dither_soft' | 'dither_full';
 export type DetailBoost = 'off' | 'medium' | 'high';
 export type SamplingMode = 'photo' | 'pixel_art';
 export type StudioDrawerTab = 'convert' | 'bg' | 'ai';
+export type ActiveToolWindow = 'none' | 'garment' | 'size' | 'placement' | 'yarns' | 'templates' | 'photo' | 'bg' | 'ai';
+export type PhotoPreset = 'photo_hd' | 'intarsia' | 'fair_isle' | 'pixel_art';
 export type KnitDirection = 'circular' | 'flat';
 
 export interface SweaterTypeSpec {
