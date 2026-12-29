@@ -83,8 +83,8 @@ function createLoopSpriteForColor(
     ctx.lineCap = 'round';
     hctx.lineCap = 'round';
 
-    ctx.strokeStyle = 'rgba(42, 32, 22, 0.26)';
-    ctx.lineWidth = legW * 1.38;
+    ctx.strokeStyle = 'rgba(42, 32, 22, 0.17)';
+    ctx.lineWidth = legW * 1.32;
     drawVLeg(ctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
     ctx.stroke();
 
@@ -242,18 +242,18 @@ function drawRibSheet(
   const isDarkRib = luma < 0.35;
 
   const baseRib = isDarkRib ? shadeColor(ribColor, 4) : ribColor;
-  const hiColor = isDarkRib ? shadeColor(ribColor, 20) : shadeColor(ribColor, 16);
-  const darkColor = isDarkRib ? shadeColor(ribColor, -12) : shadeColor(ribColor, -20);
+  const hiColor = isDarkRib ? shadeColor(ribColor, 13) : shadeColor(ribColor, 9);
+  const darkColor = isDarkRib ? shadeColor(ribColor, -4) : shadeColor(ribColor, -8);
 
   albedoCtx.fillStyle = darkColor;
   albedoCtx.fillRect(0, 0, w, h);
-  bumpCtx.fillStyle = '#5a5a5a';
+  bumpCtx.fillStyle = '#6c6c6c';
   bumpCtx.fillRect(0, 0, w, h);
 
-  const pitch = Math.max(12, Math.round(pitchPx));
+  const pitch = Math.max(10, Math.min(13, Math.round(pitchPx * 0.8)));
 
   for (let x = 0; x < w; x += pitch) {
-    // Gradiente cilíndrico suave por cada columna de punto elástico visible incluso en lanas oscuras
+    // Gradiente cilíndrico suave por cada columna de punto elástico visible sin barras duras en tapetas estrechas
     const colGrad = albedoCtx.createLinearGradient(x, 0, x + pitch, 0);
     colGrad.addColorStop(0.0, darkColor);
     colGrad.addColorStop(0.18, baseRib);
@@ -265,9 +265,9 @@ function drawRibSheet(
     albedoCtx.fillRect(x, 0, pitch, h);
 
     // Mini puntadas en V definidas sobre cada cresta del ribete
-    albedoCtx.globalAlpha = isDarkRib ? 0.34 : 0.24;
+    albedoCtx.globalAlpha = isDarkRib ? 0.25 : 0.18;
     albedoCtx.strokeStyle = hiColor;
-    albedoCtx.lineWidth = 1.1;
+    albedoCtx.lineWidth = 1.05;
     for (let y = 0; y < h; y += pitch * 0.9) {
       albedoCtx.beginPath();
       albedoCtx.moveTo(x + pitch * 0.16, y);
@@ -278,12 +278,12 @@ function drawRibSheet(
     albedoCtx.globalAlpha = 1;
 
     const bumpGrad = bumpCtx.createLinearGradient(x, 0, x + pitch, 0);
-    bumpGrad.addColorStop(0.0, '#5a5a5a');
-    bumpGrad.addColorStop(0.18, '#b8b8b8');
-    bumpGrad.addColorStop(0.38, '#e4e4e4');
-    bumpGrad.addColorStop(0.58, '#b6b6b6');
-    bumpGrad.addColorStop(0.84, '#5a5a5a');
-    bumpGrad.addColorStop(1.0, '#5a5a5a');
+    bumpGrad.addColorStop(0.0, '#6a6a6a');
+    bumpGrad.addColorStop(0.18, '#b6b6b6');
+    bumpGrad.addColorStop(0.38, '#dcdcdc');
+    bumpGrad.addColorStop(0.58, '#b4b4b4');
+    bumpGrad.addColorStop(0.84, '#6a6a6a');
+    bumpGrad.addColorStop(1.0, '#6a6a6a');
     bumpCtx.fillStyle = bumpGrad;
     bumpCtx.fillRect(x, 0, pitch, h);
   }
@@ -607,8 +607,8 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
   trCtx.drawImage(torsoBump, 0, 0);
   trCtx.globalAlpha = 1;
 
-  const sleeveCols = Math.max(22, Math.round(visFrontCols * 0.56));
-  const sleeveRows = Math.max(38, Math.round(visRows * 0.85));
+  const sleeveCols = Math.max(32, Math.round(visFrontCols * 0.88));
+  const sleeveRows = Math.max(46, Math.round(visRows * 1.02));
   const sSw = SW / sleeveCols;
   const sSh = SH / sleeveRows;
   const slTilesX = Math.max(2, Math.round(sleeveCols / Math.max(10, pCols)));
