@@ -4,7 +4,6 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { YARN_TYPE_PROFILES } from '../data/sweaters';
 import { state } from '../state/store';
 import { shadeColor } from './color';
@@ -33,6 +32,11 @@ let outerFuzzShells: THREE.Mesh[] = [];
 let fpsAccum = 0;
 let fpsFrames = 0;
 let fpsDowngraded = false;
+const clothSwayUniform = { value: new THREE.Vector3(0, 0, 0) };
+let prevAzimuthYaw = 0;
+let swaySpringX = 0;
+let swayVelX = 0;
+let swayTimeAccum = 0;
 
 let mannequinLinenTex: THREE.CanvasTexture | null = null;
 let furAlphaTexs: THREE.CanvasTexture[] = [];
@@ -41,15 +45,85 @@ let currentTorsoBumpTex: THREE.CanvasTexture | null = null;
 let currentTorsoNormalTex: THREE.CanvasTexture | null = null;
 let currentTorsoRoughTex: THREE.CanvasTexture | null = null;
 let currentTorsoAoTex: THREE.CanvasTexture | null = null;
+let currentTorsoGridTex: THREE.CanvasTexture | null = null;
 let currentSleeveAlbedoTex: THREE.CanvasTexture | null = null;
 let currentSleeveBumpTex: THREE.CanvasTexture | null = null;
 let currentSleeveNormalTex: THREE.CanvasTexture | null = null;
 let currentSleeveAoTex: THREE.CanvasTexture | null = null;
+let currentSleeveGridTex: THREE.CanvasTexture | null = null;
 let currentRibAlbedoTex: THREE.CanvasTexture | null = null;
 let currentRibBumpTex: THREE.CanvasTexture | null = null;
 let currentRibNormalTex: THREE.CanvasTexture | null = null;
 let currentRibAoTex: THREE.CanvasTexture | null = null;
 let transientTexs: THREE.Texture[] = [];
+
+let nanoKnitAlbedoTex: THREE.Texture | null = null;
+let nanoKnitNormalTex: THREE.Texture | null = null;
+let nanoKnitAoTex: THREE.Texture | null = null;
+let nanoRibAlbedoTex: THREE.Texture | null = null;
+let nanoRibNormalTex: THREE.Texture | null = null;
+let nanoRibAoTex: THREE.Texture | null = null;
+let nanoLinenTex: THREE.Texture | null = null;
+let nanoLoadStarted = false;
+let nanoReady = false;
+
+function ensureNanoBananaTextures() {
+  if (nanoLoadStarted) return;
+  nanoLoadStarted = true;
+  const loader = new THREE.TextureLoader();
+  let pending = 7;
+  const onAssetDone = () => {
+    pending--;
+    if (pending <= 0) {
+      nanoReady = !!(
+        nanoKnitAlbedoTex &&
+        nanoKnitNormalTex &&
+        nanoKnitAoTex &&
+        nanoRibAlbedoTex &&
+        nanoRibNormalTex &&
+        nanoRibAoTex
+      );
+      if (isInitialized && garmentRoot && nanoReady) {
+        rebuild3dGarment();
+      }
+    }
+  };
+  const loadTex = (url: string, srgb: boolean, isAo: boolean, assign: (t: THREE.Texture) => void) => {
+    loader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 8;
+        if (isAo) tex.channel = 0;
+        tex.needsUpdate = true;
+        assign(tex);
+        onAssetDone();
+      },
+      undefined,
+      () => onAssetDone()
+    );
+  };
+  loadTex('./textures/wool_knit_8x12.webp', true, false, (t) => (nanoKnitAlbedoTex = t));
+  loadTex('./textures/wool_knit_8x12_normal.webp', false, false, (t) => (nanoKnitNormalTex = t));
+  loadTex('./textures/wool_knit_8x12_ao.webp', false, true, (t) => (nanoKnitAoTex = t));
+  loadTex('./textures/wool_rib_8.webp', true, false, (t) => (nanoRibAlbedoTex = t));
+  loadTex('./textures/wool_rib_8_normal.webp', false, false, (t) => (nanoRibNormalTex = t));
+  loadTex('./textures/wool_rib_8_ao.webp', false, true, (t) => (nanoRibAoTex = t));
+  loadTex('./textures/tailor_linen.webp', true, false, (t) => (nanoLinenTex = t));
+}
+
+function cloneNanoTex(base: THREE.Texture, repX: number, repY: number): THREE.Texture {
+  const t = base.clone();
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repX, repY);
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  transientTexs.push(t);
+  return t;
+}
 
 // Pase de Oclusión Ambiental en Espacio de Pantalla (SSAO) sobre DepthTexture WebGL2 para sombras suaves en axilas, codos y escote
 class WoolSSAOPass extends Pass {
@@ -68,8 +142,8 @@ class WoolSSAOPass extends Pass {
         uTexel: { value: new THREE.Vector2(1 / Math.max(1, width), 1 / Math.max(1, height)) },
         uProj: { value: cam.projectionMatrix.clone() },
         uInvProj: { value: cam.projectionMatrixInverse.clone() },
-        uRadius: { value: 0.088 },
-        uIntensity: { value: 0.56 },
+        uRadius: { value: 0.112 },
+        uIntensity: { value: 0.62 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -119,11 +193,12 @@ class WoolSSAOPass extends Pass {
           float sR = sin(randAng);
 
           float occ = 0.0;
-          const int SAMPLES = 12;
+          const int SAMPLES = 16;
           for (int i = 0; i < SAMPLES; i++) {
             float fi = float(i) + 0.5;
             float angle = fi * 2.39996323; // ángulo áureo para muestreo uniforme sin banding
-            float radFrac = sqrt(fi / float(SAMPLES));
+            float bandScale = (mod(float(i), 2.0) < 0.5) ? 0.44 : 1.05;
+            float radFrac = sqrt(fi / float(SAMPLES)) * bandScale;
             vec2 dir2 = vec2(cos(angle), sin(angle));
             vec2 rotDir = vec2(dir2.x * cR - dir2.y * sR, dir2.x * sR + dir2.y * cR);
             vec3 offsetView = pCenter + (normal * 0.36 + vec3(rotDir * 0.92, 0.25)) * (uRadius * radFrac);
@@ -133,13 +208,13 @@ class WoolSSAOPass extends Pass {
             if (sUv.x > 0.002 && sUv.x < 0.998 && sUv.y > 0.002 && sUv.y < 0.998) {
               float sRawD;
               vec3 sPos = getViewPos(sUv, sRawD);
-              float rangeCheck = smoothstep(0.0, 1.0, uRadius * 1.4 / max(0.001, abs(pCenter.z - sPos.z)));
-              float isOccluded = step(offsetView.z + 0.0035, sPos.z);
+              float rangeCheck = smoothstep(0.0, 1.0, uRadius * 1.45 / max(0.001, abs(pCenter.z - sPos.z)));
+              float isOccluded = step(offsetView.z + 0.0032, sPos.z);
               occ += isOccluded * rangeCheck;
             }
           }
 
-          float ao = 1.0 - clamp((occ / float(SAMPLES)) * uIntensity * 1.45, 0.0, 0.65);
+          float ao = 1.0 - clamp((occ / float(SAMPLES)) * uIntensity * 1.4, 0.0, 0.66);
           gl_FragColor = vec4(base.rgb * ao, base.a);
         }
       `,
@@ -193,38 +268,84 @@ function disposeGroup(group: THREE.Group) {
 function createLinenMannequinTexture(): THREE.CanvasTexture {
   if (mannequinLinenTex) return mannequinLinenTex;
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
-  // Lienzo avena natural cálido de taller (fiel a los referentes fotográficos)
-  ctx.fillStyle = '#C2B29B';
-  ctx.fillRect(0, 0, 256, 256);
+  // Lino sastre avena natural con trama textil orgánica y pespuntes centrales anatómicos
+  ctx.fillStyle = '#BBAE97';
+  ctx.fillRect(0, 0, 512, 512);
 
-  ctx.strokeStyle = 'rgba(72, 58, 44, 0.16)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 256; i += 3) {
+  let lSeed = 4019;
+  const lRand = () => {
+    lSeed = (lSeed * 48271) % 2147483647;
+    return (lSeed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 512; i += 3) {
+    ctx.strokeStyle = `rgba(68, 54, 40, ${(0.09 + lRand() * 0.09).toFixed(2)})`;
+    ctx.lineWidth = lRand() > 0.7 ? 1.2 : 0.85;
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
+    ctx.lineTo(i, 512);
     ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
+    ctx.lineTo(512, i);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(58, 46, 36, 0.38)';
-  ctx.setLineDash([4, 3]);
+
+  // Costuras sastre verticales exactas en frente (u=0.25 -> x=128), costados (0, 256) y espalda (384)
+  ctx.strokeStyle = 'rgba(54, 42, 31, 0.44)';
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([5, 3]);
+  [128, 256, 384].forEach((sx) => {
+    ctx.beginPath();
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, 512);
+    ctx.stroke();
+  });
+  // Costura sutil horizontal de talle/cintura
+  ctx.strokeStyle = 'rgba(54, 42, 31, 0.34)';
   ctx.beginPath();
-  ctx.moveTo(64, 0);
-  ctx.lineTo(64, 256);
-  ctx.moveTo(192, 0);
-  ctx.lineTo(192, 256);
+  ctx.moveTo(0, 316);
+  ctx.lineTo(512, 316);
   ctx.stroke();
+  ctx.setLineDash([]);
 
   mannequinLinenTex = new THREE.CanvasTexture(c);
   mannequinLinenTex.colorSpace = THREE.SRGBColorSpace;
   mannequinLinenTex.wrapS = THREE.RepeatWrapping;
   mannequinLinenTex.wrapT = THREE.RepeatWrapping;
-  mannequinLinenTex.repeat.set(2, 2);
+  mannequinLinenTex.repeat.set(1, 1);
   return mannequinLinenTex;
+}
+
+// HDRI Procedural de Estudio Softbox (luz lateral amplia 45°, rebote cálido y recorte limpio)
+function buildSoftboxEnvironmentMap(rendererRef: THREE.WebGLRenderer): THREE.Texture {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color('#2c2824');
+
+  const addPanel = (w: number, h: number, pos: [number, number, number], target: [number, number, number], hex: string, intensity: number) => {
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(intensity), side: THREE.DoubleSide });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(pos[0], pos[1], pos[2]);
+    m.lookAt(target[0], target[1], target[2]);
+    envScene.add(m);
+  };
+
+  addPanel(6.5, 5.5, [-5.0, 2.8, 3.6], [0, 0, 0], '#fff4e3', 2.4); // Softbox principal amplio
+  addPanel(5.5, 5.5, [0.0, 6.2, 0.8], [0, 0, 0], '#f2eee6', 1.45); // Difusor cenital suave
+  addPanel(4.2, 5.0, [4.6, 1.8, -3.8], [0, 0, 0], '#edf3ff', 1.9); // Rim strip frío-neutro derecho
+  addPanel(7.5, 7.5, [0.0, -4.5, 0.0], [0, 0, 0], '#cbbba3', 0.85); // Rebote cálido del ciclorama inferior
+
+  const pmrem = new THREE.PMREMGenerator(rendererRef);
+  const envTex = pmrem.fromScene(envScene, 0.045).texture;
+  envScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      (obj.material as THREE.Material).dispose();
+    }
+  });
+  pmrem.dispose();
+  return envTex;
 }
 
 function createBackdropTexture(darkMode: boolean): THREE.CanvasTexture {
@@ -290,13 +411,147 @@ function fbm3D(x: number, y: number, z: number): number {
   return noise3D(x, y, z) * 0.65 + noise3D(x * 2.13, y * 2.13, z * 2.13) * 0.35;
 }
 
+interface WoolShaderOpts {
+  fuzzAmount: number;
+  sheenHex: string;
+  isFurShell?: boolean;
+  colorGridTex?: THREE.Texture | null;
+  gridCols?: number;
+  gridRows?: number;
+  isRib?: boolean;
+  vBlend?: number;
+}
+
+// Inyecta mapeo Nano Banana por puntada, iluminación envolvente, halo Fresnel y dinámica 4D secundaria en GPU
+function applyWoolFiberShader(
+  mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial,
+  optsOrFuzz: number | WoolShaderOpts,
+  sheenHexArg = '#F3EBDC',
+  isFurArg = false
+) {
+  const opts: WoolShaderOpts =
+    typeof optsOrFuzz === 'number'
+      ? { fuzzAmount: optsOrFuzz, sheenHex: sheenHexArg, isFurShell: isFurArg }
+      : optsOrFuzz;
+  mat.userData.woolOpts = opts;
+
+  const sheenColorVec = new THREE.Color(opts.sheenHex);
+  const useGrid = !!(opts.colorGridTex && nanoReady);
+  const useNanoRib = !!(!useGrid && opts.isRib && nanoReady);
+  const cacheTag = useGrid
+    ? opts.isFurShell
+      ? 'wool_nano_fur_v3'
+      : 'wool_nano_grid_v3'
+    : useNanoRib
+      ? 'wool_nano_rib_v3'
+      : opts.isFurShell
+        ? 'wool_fur_shell_v2'
+        : 'wool_fiber_scatter_v2';
+
+  mat.customProgramCacheKey = () => cacheTag;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWoolFuzz = { value: opts.fuzzAmount };
+    shader.uniforms.uWoolSheenCol = { value: sheenColorVec };
+    shader.uniforms.uClothSway = clothSwayUniform;
+    shader.uniforms.uVBlend = { value: opts.vBlend ?? 1.0 };
+    if (useGrid && opts.colorGridTex) {
+      shader.uniforms.uColorGridTex = { value: opts.colorGridTex };
+      shader.uniforms.uStGrid = { value: new THREE.Vector2(opts.gridCols || 136, opts.gridRows || 88) };
+    }
+
+    let vs = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uClothSway;
+        ${useGrid ? 'varying vec2 vGarmentUv;' : ''}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float hangW = smoothstep(0.36, -0.78, position.y);
+        transformed.x += (uClothSway.x + sin(uClothSway.z + position.y * 3.8 + position.z * 2.5) * 0.0018) * hangW;
+        transformed.z += uClothSway.y * hangW;`
+      );
+    if (useGrid) {
+      vs = vs.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        #ifdef USE_MAP
+          vGarmentUv = MAP_UV;
+        #endif`
+      );
+    }
+    shader.vertexShader = vs;
+
+    let fs = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform float uWoolFuzz;
+      uniform vec3 uWoolSheenCol;
+      uniform float uVBlend;
+      ${useGrid ? 'uniform sampler2D uColorGridTex;\nuniform vec2 uStGrid;\nvarying vec2 vGarmentUv;' : ''}`
+    );
+
+    if (useGrid) {
+      fs = fs.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 photoSample = texture2D(map, vMapUv);
+          vec2 stCoord = vGarmentUv * uStGrid;
+          float stPhaseX = abs(fract(stCoord.x) - 0.5) * 2.0;
+          float rowShifted = stCoord.y + 0.34 * (1.0 - stPhaseX);
+          float colIdx = mod(floor(stCoord.x), uStGrid.x);
+          vec2 gridCellUv = vec2(
+            clamp((colIdx + 0.5) / uStGrid.x, 0.001, 0.999),
+            clamp((floor(rowShifted) + 0.5) / uStGrid.y, 0.001, 0.999)
+          );
+          vec3 yarnCol = texture2D(uColorGridTex, gridCellUv).rgb;
+          float photoLuma = dot(photoSample.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float fiberRel = clamp(pow(max(photoLuma, 0.01) / 0.686, 1.68), 0.24, 1.44);
+          float knitContrast = mix(1.0, fiberRel, uVBlend);
+          vec3 fuzzLift = max(fiberRel - 1.02, 0.0) * mix(yarnCol, vec3(0.92), 0.28) * (0.48 * uWoolFuzz);
+          diffuseColor.rgb *= yarnCol * knitContrast + fuzzLift;
+        #endif`
+      );
+    } else if (useNanoRib) {
+      fs = fs.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 photoSample = texture2D(map, vMapUv);
+          float photoLuma = dot(photoSample.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float fiberRel = clamp(pow(max(photoLuma, 0.01) / 0.681, 1.48), 0.26, 1.42);
+          float ribContrast = mix(1.0, fiberRel, uVBlend);
+          vec3 ribLift = max(fiberRel - 1.0, 0.0) * mix(diffuseColor.rgb, vec3(0.9), 0.24) * (0.72 * uWoolFuzz);
+          diffuseColor.rgb = diffuseColor.rgb * ribContrast + ribLift;
+        #endif`
+      );
+    }
+
+    fs = fs.replace(
+      '#include <lights_fragment_end>',
+      opts.isFurShell
+        ? `#include <lights_fragment_end>
+          float shellNdv = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
+          float shellEdge = pow(1.0 - shellNdv, 1.35);
+          diffuseColor.a *= clamp(0.42 + 1.08 * shellEdge, 0.35, 1.48);
+          reflectedLight.indirectDiffuse += uWoolSheenCol * (shellEdge * 0.22 * uWoolFuzz);`
+        : `#include <lights_fragment_end>
+          float woolNdv = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
+          float woolHalo = pow(1.0 - woolNdv, 2.35) * uWoolFuzz;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * (0.048 * uWoolFuzz) + uWoolSheenCol * (woolHalo * 0.26);`
+    );
+    shader.fragmentShader = fs;
+  };
+}
+
 // Caches compartidos de texturas alpha para no clonar en cada reconstrucción
 const furAlphaCache = new Map<string, THREE.CanvasTexture[]>();
 function getFurAlphaTextures(repX: number, repY: number): THREE.CanvasTexture[] {
   if (furAlphaTexs.length !== 3) {
     furAlphaTexs.forEach((t) => t.dispose());
     furAlphaTexs = [];
-    const densityCounts = [2800, 1550, 720];
+    const densityCounts = [4200, 2600, 1300];
     for (let layer = 0; layer < 3; layer++) {
       const c = document.createElement('canvas');
       c.width = 512;
@@ -316,10 +571,10 @@ function getFurAlphaTextures(repX: number, repY: number): THREE.CanvasTexture[] 
         const px = rand() * 512;
         const py = rand() * 512;
         const ang = rand() * Math.PI * 2;
-        const len = 1.6 + rand() * (3.8 - layer * 0.4);
-        const br = Math.round(145 + rand() * 110);
+        const len = 1.6 + rand() * (4.4 - layer * 0.45);
+        const br = Math.round(165 + rand() * 90);
         ctx.strokeStyle = `rgb(${br},${br},${br})`;
-        ctx.lineWidth = layer === 0 ? 1.1 : 0.85;
+        ctx.lineWidth = layer === 0 ? 1.15 : 0.85;
         ctx.beginPath();
         ctx.moveTo(px, py);
         ctx.quadraticCurveTo(
@@ -353,21 +608,25 @@ function getFurAlphaTextures(repX: number, repY: number): THREE.CanvasTexture[] 
 
 function addFurShellLayers(
   baseGeo: THREE.BufferGeometry,
-  albedoTex: THREE.CanvasTexture,
+  albedoTex: THREE.Texture,
   fuzzRatio: number,
   repX: number,
   repY: number,
-  targetGroup: THREE.Group
+  targetGroup: THREE.Group,
+  colorGridTex?: THREE.Texture | null,
+  gridCols?: number,
+  gridRows?: number
 ) {
   if (!state.realisticTexture || fuzzRatio < 0.08) return;
   const posAttr = baseGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
   const normAttr = baseGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
   if (!posAttr || !normAttr) return;
 
-  const offsets = [0.0015, 0.003, 0.0045];
-  const baseOpacities = [0.16, 0.095, 0.045];
-  const fuzzScale = Math.max(0.45, Math.min(1.2, 0.5 + fuzzRatio * 0.65));
+  const offsets = [0.0018, 0.004];
+  const baseOpacities = [0.22, 0.12];
+  const fuzzScale = Math.max(0.45, Math.min(1.25, 0.52 + fuzzRatio * 0.68));
   const alphaClones = getFurAlphaTextures(repX, repY);
+  const sheenHex = shadeColor(state.zones.body, 32);
 
   offsets.forEach((off, layerIdx) => {
     const shellGeo = baseGeo.clone();
@@ -386,18 +645,28 @@ function addFurShellLayers(
       map: albedoTex,
       alphaMap: alphaClones[layerIdx],
       transparent: true,
+      alphaTest: 0.03,
       opacity: baseOpacities[layerIdx] * fuzzScale,
       depthWrite: false,
       roughness: 0.98,
       metalness: 0.0,
       side: THREE.FrontSide,
     });
+    applyWoolFiberShader(shellMat, {
+      fuzzAmount: fuzzRatio,
+      sheenHex,
+      isFurShell: true,
+      colorGridTex,
+      gridCols,
+      gridRows,
+      vBlend: 1.0,
+    });
 
     const shellMesh = new THREE.Mesh(shellGeo, shellMat);
     shellMesh.castShadow = false;
     shellMesh.receiveShadow = true;
     shellMesh.renderOrder = 2 + layerIdx;
-    if (layerIdx === 2) {
+    if (layerIdx === 1) {
       if (fpsDowngraded) shellMesh.visible = false;
       outerFuzzShells.push(shellMesh);
     }
@@ -405,13 +674,37 @@ function addFurShellLayers(
   });
 }
 
+function cloneWoolMaterial(
+  src: THREE.MeshPhysicalMaterial,
+  fuzzAmount: number,
+  sheenHex: string,
+  doubleSide = false,
+  vertexColors = false
+): THREE.MeshPhysicalMaterial {
+  const m = src.clone();
+  if (doubleSide) m.side = THREE.DoubleSide;
+  if (vertexColors) m.vertexColors = true;
+  const baseOpts = (src.userData?.woolOpts as WoolShaderOpts | undefined) || {};
+  applyWoolFiberShader(m, {
+    ...baseOpts,
+    fuzzAmount,
+    sheenHex,
+    isFurShell: false,
+  });
+  return m;
+}
+
 function buildMannequinBust(mode: 'torso' | 'head' | 'none', widthScale: number, heightScale: number): THREE.Group {
   const group = new THREE.Group();
   if (mode === 'none') return group;
 
+  const linenTex = nanoLinenTex ? cloneNanoTex(nanoLinenTex, 2.8, 2.8) : createLinenMannequinTexture();
   const linenMat = new THREE.MeshStandardMaterial({
-    map: createLinenMannequinTexture(),
-    roughness: 0.9,
+    map: linenTex,
+    color: nanoLinenTex ? '#F5EFE3' : '#FFFFFF',
+    bumpMap: linenTex,
+    bumpScale: 0.0022,
+    roughness: 0.92,
     metalness: 0.0,
   });
 
@@ -423,24 +716,27 @@ function buildMannequinBust(mode: 'torso' | 'head' | 'none', widthScale: number,
 
   if (mode === 'head') {
     const pts = [
-      new THREE.Vector2(0.0, -0.56),
-      new THREE.Vector2(0.14, -0.56),
-      new THREE.Vector2(0.15, -0.34),
+      new THREE.Vector2(0.0, -0.58),
+      new THREE.Vector2(0.145, -0.58),
+      new THREE.Vector2(0.155, -0.33),
       new THREE.Vector2(0.28, -0.18),
-      new THREE.Vector2(0.31, 0.05),
-      new THREE.Vector2(0.29, 0.24),
-      new THREE.Vector2(0.18, 0.38),
-      new THREE.Vector2(0.0, 0.42),
+      new THREE.Vector2(0.312, 0.05),
+      new THREE.Vector2(0.292, 0.24),
+      new THREE.Vector2(0.185, 0.385),
+      new THREE.Vector2(0.0, 0.425),
     ];
-    const headGeo = new THREE.LatheGeometry(pts, 40);
+    const headGeo = new THREE.LatheGeometry(pts, 48);
     const headMesh = new THREE.Mesh(headGeo, linenMat);
     headMesh.receiveShadow = true;
     headMesh.castShadow = true;
     group.add(headMesh);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.04, 32), metalMat);
-    base.position.y = -0.58;
-    group.add(base);
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.185, 0.036, 32), metalMat);
+    flange.position.y = -0.598;
+    const neckRod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.42, 20), metalMat);
+    neckRod.position.y = -0.81;
+    neckRod.castShadow = true;
+    group.add(flange, neckRod);
     return group;
   }
 
@@ -450,30 +746,45 @@ function buildMannequinBust(mode: 'torso' | 'head' | 'none', widthScale: number,
 
   const torsoPts = [
     new THREE.Vector2(0.0, -0.77 * hS),
-    new THREE.Vector2(0.326 * wS, -0.77 * hS),
-    new THREE.Vector2(0.338 * wS, -0.58 * hS),
-    new THREE.Vector2(0.312 * wS, -0.22 * hS),
-    new THREE.Vector2(0.36 * wS, 0.14 * hS),
-    new THREE.Vector2(0.346 * wS, 0.36 * hS),
-    new THREE.Vector2(0.242 * wS, 0.49 * hS),
-    new THREE.Vector2(0.15 * wS, 0.56 * hS),
-    new THREE.Vector2(0.145 * wS, 0.78 * hS),
-    new THREE.Vector2(0.0, 0.79 * hS),
+    new THREE.Vector2(0.308 * wS, -0.77 * hS),
+    new THREE.Vector2(0.318 * wS, -0.58 * hS),
+    new THREE.Vector2(0.296 * wS, -0.22 * hS),
+    new THREE.Vector2(0.344 * wS, 0.14 * hS),
+    new THREE.Vector2(0.332 * wS, 0.36 * hS),
+    new THREE.Vector2(0.236 * wS, 0.49 * hS),
+    new THREE.Vector2(0.144 * wS, 0.56 * hS),
+    new THREE.Vector2(0.128 * wS, 0.77 * hS),
+    new THREE.Vector2(0.0, 0.78 * hS),
   ];
   const bustGeo = new THREE.LatheGeometry(torsoPts, 48);
-  bustGeo.scale(1, 1, 0.54);
+  bustGeo.scale(1, 1, 0.55);
   const bustMesh = new THREE.Mesh(bustGeo, linenMat);
   bustMesh.receiveShadow = true;
   bustMesh.castShadow = true;
   group.add(bustMesh);
 
-  // Tapa metálica torneada en tope del cuello
-  const capGeo = new THREE.CylinderGeometry(0.15 * wS, 0.154 * wS, 0.045, 36);
-  capGeo.scale(1, 1, 0.62);
+  // Tapa metálica y perilla torneada clásica de maniquí sastre (estilo estudio editorial)
+  const capGeo = new THREE.CylinderGeometry(0.118 * wS, 0.126 * wS, 0.028, 36);
+  capGeo.scale(1, 1, 0.72);
   const capMesh = new THREE.Mesh(capGeo, metalMat);
-  capMesh.position.y = 0.8 * hS;
+  capMesh.position.y = 0.786 * hS;
   capMesh.castShadow = true;
   group.add(capMesh);
+
+  const finialPts = [
+    new THREE.Vector2(0.0, 0.796 * hS),
+    new THREE.Vector2(0.056, 0.798 * hS),
+    new THREE.Vector2(0.052, 0.818 * hS),
+    new THREE.Vector2(0.02, 0.832 * hS),
+    new THREE.Vector2(0.016, 0.864 * hS),
+    new THREE.Vector2(0.036, 0.886 * hS),
+    new THREE.Vector2(0.038, 0.912 * hS),
+    new THREE.Vector2(0.02, 0.934 * hS),
+    new THREE.Vector2(0.0, 0.942 * hS),
+  ];
+  const finialMesh = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 28), metalMat);
+  finialMesh.castShadow = true;
+  group.add(finialMesh);
 
   // Brida inferior y mástil metálico de maniquí sastre visible debajo de poncho/bolero y en giros 360°
   const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.035, 24), metalMat);
@@ -586,14 +897,14 @@ function mannequinRadiiAtY(y: number, wScale: number, hScale: number): { mRx: nu
   const wS = Math.max(0.76, Math.min(1.24, wScale));
   const hS = Math.max(0.76, Math.min(1.22, hScale));
   const segs: [number, number][] = [
-    [-0.77 * hS, 0.326 * wS],
-    [-0.58 * hS, 0.338 * wS],
-    [-0.22 * hS, 0.312 * wS],
-    [0.14 * hS, 0.36 * wS],
-    [0.36 * hS, 0.346 * wS],
-    [0.49 * hS, 0.242 * wS],
-    [0.56 * hS, 0.15 * wS],
-    [0.78 * hS, 0.145 * wS],
+    [-0.77 * hS, 0.308 * wS],
+    [-0.58 * hS, 0.318 * wS],
+    [-0.22 * hS, 0.296 * wS],
+    [0.14 * hS, 0.344 * wS],
+    [0.36 * hS, 0.332 * wS],
+    [0.49 * hS, 0.236 * wS],
+    [0.56 * hS, 0.144 * wS],
+    [0.77 * hS, 0.128 * wS],
   ];
   let mRx = segs[0][1];
   if (y <= segs[0][0]) mRx = segs[0][1];
@@ -609,22 +920,30 @@ function mannequinRadiiAtY(y: number, wScale: number, hScale: number): { mRx: nu
       }
     }
   }
-  return { mRx, mRz: mRx * 0.54 };
+  return { mRx, mRz: mRx * 0.55 };
 }
 
 function torsoDepthAtYNorm(yNorm: number, effW: number, isPoncho: boolean, isTunic: boolean): number {
   if (isPoncho) {
-    return (0.125 + 0.255 * Math.pow(yNorm, 0.76)) * effW;
+    return (
+      sampleSmoothCurve(yNorm, [
+        [0.0, 0.118],
+        [0.18, 0.215],
+        [0.42, 0.265],
+        [0.72, 0.308],
+        [1.0, 0.335],
+      ]) * effW
+    );
   }
-  // Profundidad lateral anatómica estilizada (~13-14% más esbelta sin efecto barril)
+  // Profundidad lateral anatómica estilizada (~15% más esbelta estilo catálogo sastre)
   const baseZ = sampleSmoothCurve(yNorm, [
-    [0.0, 0.104],
-    [0.12, 0.166],
-    [0.24, 0.204],
-    [0.42, 0.214],
-    [0.66, 0.186],
-    [0.89, isTunic ? 0.208 : 0.194],
-    [1.0, isTunic ? 0.2 : 0.19],
+    [0.0, 0.102],
+    [0.12, 0.16],
+    [0.24, 0.194],
+    [0.42, 0.204],
+    [0.66, 0.178],
+    [0.89, isTunic ? 0.196 : 0.18],
+    [1.0, isTunic ? 0.19 : 0.176],
   ]);
   return baseZ * effW;
 }
@@ -633,14 +952,14 @@ function boleroOpenHalfAngleAtV(v: number): number {
   // Transición curva continua del escote y abertura frontal paralela (~6.4 cm) hasta la pretina
   const approxRx = sampleSmoothCurve(v, [
     [0.0, 0.168],
-    [0.12, 0.305],
-    [0.24, 0.388],
-    [0.4, 0.394],
-    [0.65, 0.354],
-    [0.89, 0.362],
-    [1.0, 0.362],
+    [0.12, 0.288],
+    [0.24, 0.36],
+    [0.4, 0.37],
+    [0.65, 0.336],
+    [0.89, 0.338],
+    [1.0, 0.336],
   ]);
-  const halfGap = v <= 0.56 ? 0.096 - 0.062 * smoothstep01(v / 0.56) : 0.034;
+  const halfGap = v <= 0.56 ? 0.092 - 0.058 * smoothstep01(v / 0.56) : 0.034;
   return Math.asin(Math.min(0.62, halfGap / Math.max(0.14, approxRx)));
 }
 
@@ -650,10 +969,17 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
 
   let rx: number;
   if (p.isPoncho) {
-    // Capa poncho natural caída sobre hombros y codos sin campana rígida horizontal
-    rx = (0.172 + 0.505 * Math.pow(v, 0.72)) * p.effW;
+    // Capa poncho natural: se amolda suavemente sobre hombros antes de caer fluida con pliegues verticales
+    rx =
+      sampleSmoothCurve(v, [
+        [0.0, 0.168],
+        [0.16, 0.348],
+        [0.36, 0.436],
+        [0.68, 0.478],
+        [1.0, 0.512],
+      ]) * p.effW;
   } else {
-    const neckRx = p.isBoat ? 0.222 : 0.168;
+    const neckRx = p.isBoat ? 0.222 : p.type === 'turtleneck' || p.type === 'halfzip' ? 0.156 : 0.168;
     const baseRx = p.isVest
       ? sampleSmoothCurve(v, [
           [0.0, neckRx],
@@ -676,22 +1002,24 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
           ])
         : sampleSmoothCurve(v, [
             [0.0, neckRx],
-            [0.12, 0.296],
-            [0.24, 0.372],
-            [0.4, 0.386],
-            [0.65, 0.352],
-            [0.89, p.isTunic ? 0.384 : 0.36],
-            [1.0, p.isTunic ? 0.382 : 0.36],
+            [0.12, 0.278],
+            [0.24, 0.348],
+            [0.4, 0.366],
+            [0.65, 0.336],
+            [0.89, p.isTunic ? 0.366 : 0.338],
+            [1.0, p.isTunic ? 0.364 : 0.336],
           ]);
     rx = baseRx * p.effW;
   }
 
   let yBase: number;
   if (p.isPoncho) {
-    // Dobladillo en pico diamante con ondas suaves de caída textil en capa tejida
-    const hemRipple = Math.sin(theta * 6 + 0.35) * 0.011 * p.effH;
-    const hemAtTheta = -0.22 * p.effH - 0.36 * p.effH * Math.pow(Math.abs(sinT), 1.35) + hemRipple;
-    yBase = p.topY + (hemAtTheta - p.topY) * Math.pow(v, 0.94);
+    // Dobladillo en pico diamante marcado con ondas profundas de capa tejida (sin aspecto de campana rígida)
+    const shoulderRoll = Math.sin(Math.min(1, v / 0.26) * Math.PI * 0.5);
+    const armSlopeDrop = Math.pow(Math.abs(cosT), 1.35) * 0.068 * p.effH * shoulderRoll;
+    const hemRipple = Math.sin(theta * 5 + 0.4) * 0.018 * p.effH + Math.cos(theta * 3 - 0.3) * 0.014 * p.effH;
+    const hemAtTheta = -0.24 * p.effH - 0.39 * p.effH * Math.pow(Math.abs(sinT), 0.85) + hemRipple;
+    yBase = p.topY + (hemAtTheta - p.topY) * Math.pow(v, 0.96) - armSlopeDrop;
   } else if (p.isOversized && v <= 0.28) {
     // Hombro caído auténtico para Oversize
     yBase = sampleSmoothCurve(v / 0.28, [
@@ -707,12 +1035,12 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
     // Caída de hombro anatómica continua hacia el acromion tangente a la costura de manga
     yBase = sampleSmoothCurve(v / 0.24, [
       [0.0, p.topY],
-      [0.35, 0.506 * p.effH],
-      [0.72, 0.442 * p.effH],
-      [1.0, 0.392 * p.effH],
+      [0.35, 0.494 * p.effH],
+      [0.72, 0.432 * p.effH],
+      [1.0, 0.38 * p.effH],
     ]);
   } else {
-    const shoulderY = 0.392 * p.effH;
+    const shoulderY = 0.38 * p.effH;
     const tBelow = (v - 0.24) / 0.76;
     yBase = shoulderY + (p.botY - shoulderY) * tBelow;
   }
@@ -723,8 +1051,8 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
     const absCos = Math.abs(cosT);
     const slitFactor = sinT > 0 && absCos < 0.22 ? 1 - smoothstep01(absCos / 0.22) : 0;
     neckDrop =
-      (sinT > 0 ? 0.038 * p.effH * Math.pow(sinT, 1.5) : 0.014 * p.effH * Math.pow(-sinT, 1.4)) +
-      0.095 * p.effH * slitFactor;
+      (sinT > 0 ? 0.036 * p.effH * Math.pow(sinT, 1.5) : 0.014 * p.effH * Math.pow(-sinT, 1.4)) +
+      0.125 * p.effH * slitFactor;
   } else if (p.isBolero) {
     neckDrop = sinT < 0 ? 0.02 * p.effH * Math.pow(-sinT, 1.35) : 0.018 * p.effH * Math.pow(sinT, 1.3);
   } else if (p.isBoat) {
@@ -737,8 +1065,10 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
       neckDrop = vDepth * (1 - tV);
     } else if (p.isPolo) {
       neckDrop = 0.095 * p.effH * Math.pow(sinT, 1.6);
+    } else if (p.type === 'turtleneck' || p.type === 'halfzip') {
+      neckDrop = 0.015 * p.effH * Math.pow(sinT, 1.4);
     } else if (p.type === 'hoodie') {
-      neckDrop = 0.115 * p.effH * Math.pow(sinT, 1.45);
+      neckDrop = 0.096 * p.effH * Math.pow(sinT, 1.45);
     } else {
       neckDrop = 0.082 * p.effH * Math.pow(sinT, 1.6);
     }
@@ -759,29 +1089,34 @@ function evalTorsoPoint(p: TorsoParams, theta: number, v: number): THREE.Vector3
   const absCos = Math.abs(cosT);
   const lateralEnv = smoothstep01((absCos - 0.52) / 0.48);
 
-  // Micro-caída sutil sobre pretina sin abultar hacia los lados (se anula a 0 en v>=0.96 para empatar perfecto con la pretina)
+  // Pliegues asimétricos profundos sobre pretina + arrugas de gravedad en cintura/axilas (estándar fotográfico)
   let blouseRadial = 0;
-  if (!p.isPoncho && !p.isBolero && v > 0.78 && v < 0.96) {
-    const blouseT = (v - 0.78) / 0.18;
+  if (!p.isPoncho && !p.isBolero && v > 0.68 && v < 0.96) {
+    const blouseT = (v - 0.68) / 0.28;
     const blouseEnv = Math.sin(Math.max(0, Math.min(1, blouseT)) * Math.PI);
-    blouseRadial =
-      0.004 * p.effW * Math.pow(blouseEnv, 0.9) + Math.sin(theta * 7 + v * 26) * 0.0018 * blouseEnv;
-    y -= 0.004 * p.effH * blouseEnv;
+    const diagFold =
+      Math.sin(theta * 5 + v * 11 + 0.65) * 0.0052 +
+      Math.cos(theta * 3 - v * 14 + 0.4) * 0.0036;
+    blouseRadial = (0.0068 * p.effW * Math.pow(blouseEnv, 0.85) + diagFold) * blouseEnv;
+    y -= 0.0065 * p.effH * blouseEnv;
   }
 
-  // Pliegues orgánicos en axilas + pliegues verticales profundos de capa en poncho
+  // Pliegues orgánicos asimétricos en axilas/pecho + pliegues verticales profundos de capa en poncho
   const armpitCrease =
-    !p.isPoncho && v > 0.22 && v < 0.52
-      ? Math.sin(y * 34 + sinT * 3.5) * 0.0038 * lateralEnv * Math.sin(((v - 0.22) / 0.3) * Math.PI)
+    !p.isPoncho && v > 0.2 && v < 0.56
+      ? (Math.sin(y * 32 + sinT * 3.8 + cosT * 1.4) * 0.0065 + Math.cos(y * 19 - theta * 2.2) * 0.0032) *
+        lateralEnv *
+        Math.sin(((v - 0.2) / 0.36) * Math.PI)
       : 0;
   const approxX = -cosT * rx;
   const approxZ = sinT * rz;
-  const fbmWave = fbm3D(approxX * 4.5, y * 5.8, approxZ * 4.5) * 0.004 * midEnv;
+  const fbmWave = fbm3D(approxX * 4.2 + 0.7, y * 5.2, approxZ * 4.2 - 0.4) * 0.0072 * midEnv;
 
-  const ponchoFoldEnv = Math.pow(v, 1.05);
+  const ponchoFoldEnv = smoothstep01((v - 0.16) / 0.72);
   const drapeWave = p.isPoncho
-    ? (Math.sin(theta * 6 + 0.35) * 0.034 + Math.cos(theta * 9 - v * 1.1) * 0.015) * ponchoFoldEnv
-    : (Math.sin(theta * 6 + v * 2.2) * 0.0034 + Math.cos(theta * 3 - v * 3.1) * 0.0022) * midEnv +
+    ? (Math.sin(theta * 5 + 0.4) * 0.046 + Math.cos(theta * 3 - v * 1.3 + 0.6) * 0.036 + Math.sin(theta * 8 - 0.45) * 0.022) *
+      ponchoFoldEnv
+    : (Math.sin(theta * 5 + v * 2.6 + 0.5) * 0.0054 + Math.cos(theta * 3 - v * 3.4 - 0.3) * 0.0036) * midEnv +
       armpitCrease +
       fbmWave;
 
@@ -1027,18 +1362,18 @@ function buildFoldedHoodGeometry(p: TorsoParams): THREE.BufferGeometry {
     const v = iv / segV;
     let hoodReach: number;
     let hoodThick: number;
-    if (v <= 0.38) {
-      const tIn = v / 0.38;
+    if (v <= 0.36) {
+      const tIn = v / 0.36;
       hoodReach = Math.sin(tIn * Math.PI * 0.5);
-      hoodThick = -0.003 * (1 - tIn);
-    } else if (v <= 0.56) {
-      const tRim = (v - 0.38) / 0.18;
-      hoodReach = 1.0 + Math.sin(tRim * Math.PI) * 0.06;
-      hoodThick = 0.028 * tRim;
+      hoodThick = -0.004 * (1 - tIn);
+    } else if (v <= 0.58) {
+      const tRim = (v - 0.36) / 0.22;
+      hoodReach = 1.0 + Math.sin(tRim * Math.PI) * 0.08;
+      hoodThick = 0.044 * tRim;
     } else {
-      const tOut = (v - 0.56) / 0.44;
-      hoodReach = 1.0 - tOut * 0.08;
-      hoodThick = 0.028 - tOut * 0.019;
+      const tOut = (v - 0.58) / 0.42;
+      hoodReach = 1.0 - tOut * 0.07;
+      hoodThick = 0.044 - tOut * 0.026;
     }
 
     for (let iu = 0; iu <= segU; iu++) {
@@ -1046,36 +1381,36 @@ function buildFoldedHoodGeometry(p: TorsoParams): THREE.BufferGeometry {
       const theta = 0.5 * Math.PI + u * 2.0 * Math.PI;
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
-      // Envolventes C∞ continuas: cero escalones en sinT=0.2 ni puntas laterales agudas
+      // Capucha mullida de doble pared doblada suavemente alrededor de cuello y clavículas (estilo catálogo Hoodie)
       const frontAmt = Math.pow(Math.max(0, sinT), 1.35);
       const backAmt = Math.pow(smoothstep01((-sinT + 0.55) / 1.55), 1.12);
       const sideBell = Math.sin(u * Math.PI);
-      const sideShoulder = Math.pow(sideBell, 0.85) * (1 - frontAmt * 0.68);
+      const sideShoulder = Math.pow(sideBell, 0.78) * (1 - frontAmt * 0.58);
       const basePt = evalTorsoPoint(p, theta, 0);
 
-      // En espalda cae suavemente desde cerca del cuello hacia atrás sobre trapecio/espalda (no cilindro vertical rígido)
-      const hoodCascadeFrac = smoothstep01((v - 0.14) / 0.72);
+      const hoodCascadeFrac = smoothstep01((v - 0.16) / 0.72);
+      const outerRelaxDrop = v > 0.58 ? ((v - 0.58) / 0.42) * 0.028 * effH * (1 - backAmt * 0.4) : 0;
       const spreadOut =
-        hoodReach * (0.056 * effW * sideShoulder + 0.082 * effW * backAmt * (0.45 + 0.55 * hoodCascadeFrac));
+        hoodReach * (0.072 * effW * sideShoulder + 0.095 * effW * backAmt * (0.45 + 0.55 * hoodCascadeFrac) + 0.024 * effW * frontAmt);
       const cuffRise =
-        hoodReach * (0.008 * effH * (1 - backAmt * 0.45) * Math.pow(sideBell, 1.35) + 0.02 * effH * backAmt * (1 - hoodCascadeFrac * 0.78));
-      const backCascade = hoodReach * backAmt * 0.245 * effH * hoodCascadeFrac;
-      const frontTaperDrop = frontAmt * hoodReach * 0.016 * effH;
+        hoodReach * (0.048 * effH * (0.35 + 0.65 * sideShoulder) + 0.088 * effH * backAmt * (1 - hoodCascadeFrac * 0.72));
+      const backCascade = hoodReach * backAmt * 0.24 * effH * hoodCascadeFrac;
+      const frontTaperDrop = frontAmt * hoodReach * 0.01 * effH;
 
-      const crownCrease = Math.cos((u - 0.5) * Math.PI * 2.4) * 0.014 * backAmt * hoodReach;
-      const backBulgeZ = hoodReach * backAmt * (0.06 + 0.145 * hoodCascadeFrac) * effW + crownCrease;
-      const frontBrimZ = hoodReach * (1 - backAmt) * 0.024 * effW;
+      const crownCrease = Math.cos((u - 0.5) * Math.PI * 2.4) * 0.015 * backAmt * hoodReach;
+      const backBulgeZ = hoodReach * backAmt * (0.075 + 0.135 * hoodCascadeFrac) * effW + crownCrease;
+      const frontBrimZ = hoodReach * (1 - backAmt) * 0.042 * effW;
 
       const nOutX = -cosT * (0.38 + 0.44 * backAmt);
-      const nOutY = 0.48 + 0.2 * (1 - hoodCascadeFrac);
+      const nOutY = 0.44 + 0.2 * (1 - hoodCascadeFrac);
       const nOutZ = sinT * 0.75;
       const nLen = Math.hypot(nOutX, nOutY, nOutZ) || 1;
 
-      const x = basePt.x - cosT * spreadOut + (nOutX / nLen) * hoodThick * (0.38 + 0.62 * sideBell);
-      const y = basePt.y + 0.002 + cuffRise - backCascade - frontTaperDrop + (nOutY / nLen) * hoodThick * 0.6;
+      const x = basePt.x - cosT * spreadOut + (nOutX / nLen) * hoodThick * (0.35 + 0.65 * sideBell);
+      const y = basePt.y + 0.004 + cuffRise - backCascade - frontTaperDrop - outerRelaxDrop + (nOutY / nLen) * hoodThick * 0.55;
       let z = basePt.z + frontBrimZ - backBulgeZ + (nOutZ / nLen) * hoodThick;
       if (backAmt > 0.32 && v > 0.22) {
-        z = Math.min(z, -0.156 * effW - backAmt * (0.042 + 0.088 * hoodCascadeFrac) * effW * hoodReach);
+        z = Math.min(z, -0.156 * effW - backAmt * (0.045 + 0.09 * hoodCascadeFrac) * effW * hoodReach);
       }
 
       pos.push(x, y, z);
@@ -1126,10 +1461,10 @@ function buildShawlCollarGeometry(p: TorsoParams): THREE.BufferGeometry {
     prevP = base.clone();
 
     const backMix = smoothstep01((-sinT + 0.45) / 1.45);
-    const sideLapel = Math.pow(Math.abs(cosT), 1.15) * smoothstep01((sinT + 0.65) / 1.45);
+    const sideLapel = Math.pow(Math.abs(cosT), 1.05) * smoothstep01((sinT + 0.7) / 1.5);
     const taperFront = Math.min(1, smoothstep01((1 - sinT) / 0.85));
-    const collarW = (0.056 + 0.034 * sideLapel + 0.022 * backMix) * Math.min(1.12, effW);
-    const rollThick = (0.014 + 0.016 * taperFront) * Math.min(1.12, effW);
+    const collarW = (0.068 + 0.046 * sideLapel + 0.024 * backMix) * Math.min(1.12, effW);
+    const rollThick = (0.015 + 0.017 * taperFront) * Math.min(1.12, effW);
 
     // Normal inclinada hacia clavículas y frente para que la solapa repose apoyada sobre los hombros
     const N =
@@ -1240,9 +1575,9 @@ function buildPatchPocketGroup(
   ribMat: THREE.MeshPhysicalMaterial
 ): THREE.Group {
   const grp = new THREE.Group();
-  const pocketMat = torsoMat.clone();
-  pocketMat.side = THREE.DoubleSide;
-  pocketMat.vertexColors = true;
+  const yarnProf = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
+  const fuzzRatio = Math.max(0.1, (state.yarnFuzz ?? yarnProf.fuzz) / 100);
+  const pocketMat = cloneWoolMaterial(torsoMat, fuzzRatio, shadeColor(state.zones.body, 32), true, true);
   const totalSpanY = Math.max(0.2, p.topY - p.botY);
 
   ([-1, 1] as const).forEach((pSide) => {
@@ -1397,34 +1732,34 @@ function buildTubeSleeve(
   const isBolero = type === 'bolero';
   const isCropped = type === 'cropped';
 
-  const bicepR = isOversized ? 0.128 : 0.114;
-  const wristR = isOversized ? 0.098 : isBolero ? 0.086 : 0.09;
+  const bicepR = isOversized ? 0.114 : 0.098;
+  const wristR = isOversized ? 0.082 : isBolero ? 0.068 : 0.073;
 
-  const rootX = side * (isOversized ? 0.25 : 0.23) * effW;
-  const rootY = (isOversized ? 0.24 : 0.295) * effH;
-  const shX = side * (isOversized ? 0.372 : 0.338) * effW;
-  const shY = (isOversized ? 0.248 : 0.295) * effH;
-  const midX = side * ((isOversized ? 0.39 : 0.362) * effW + bicepR * 0.84);
-  const midY = (isBolero ? -0.05 : -0.11) * effH;
-  const endX = side * ((isOversized ? 0.394 : 0.372) * effW + wristR + 0.012);
-  const endY = (isBolero ? -0.39 : isCropped ? -0.41 : -0.555) * effH;
+  const rootX = side * (isOversized ? 0.232 : 0.218) * effW;
+  const rootY = (isOversized ? 0.265 : 0.322) * effH;
+  const shX = side * (isOversized ? 0.354 : 0.32) * effW;
+  const shY = (isOversized ? 0.244 : 0.282) * effH;
+  const midX = side * ((isOversized ? 0.366 : 0.332) * effW + bicepR * 0.64);
+  const midY = (isBolero ? -0.07 : -0.115) * effH;
+  const endX = side * ((isOversized ? 0.362 : 0.328) * effW + wristR * 0.84);
+  const endY = (isBolero ? -0.48 : isCropped ? -0.41 : -0.574) * effH;
 
-  // Trayectoria caída vertical natural con mínima inclinación relajada hacia el frente
+  // Trayectoria natural sastre pegada al costado con antebrazo levemente hacia adelante
   const curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(rootX, rootY, -0.012),
-    new THREE.Vector3(shX, shY, -0.012),
-    new THREE.Vector3(midX, midY, 0.014),
-    new THREE.Vector3(endX, endY, 0.032),
+    new THREE.Vector3(shX, shY, -0.01),
+    new THREE.Vector3(midX, midY, 0.02),
+    new THREE.Vector3(endX, endY, 0.044),
   ]);
 
   const cuffCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(endX, endY + 0.012, 0.032),
-    new THREE.Vector3(endX + side * 0.002, endY - (isBolero ? 0.09 : 0.098), 0.036),
+    new THREE.Vector3(endX, endY + 0.012, 0.044),
+    new THREE.Vector3(endX + side * 0.001, endY - (isBolero ? 0.082 : 0.088), 0.048),
   ]);
 
+  const refFront = new THREE.Vector3(0, 0, 1);
   const makeTaperedTube = (c: THREE.CatmullRomCurve3, segs: number, rStart: number, rEnd: number, tuckCap: boolean) => {
     const radSegs = tuckCap ? 44 : 24;
-    const frames = c.computeFrenetFrames(segs, false);
     const pos: number[] = [];
     const uv: number[] = [];
     const idx: number[] = [];
@@ -1432,29 +1767,34 @@ function buildTubeSleeve(
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       const P = c.getPointAt(t);
-      const N = frames.normals[i];
-      const B = frames.binormals[i];
-      const capFactor = tuckCap && t < 0.08 ? 0.88 + smoothstep01(t / 0.08) * 0.12 : 1.0;
+      const T = c.getTangentAt(t).normalize();
+      // Marco paralelo continuo sin torsión ni saltos de Frenet en la curva del hombro
+      const N = new THREE.Vector3().crossVectors(T, refFront);
+      if (N.lengthSq() < 1e-6) N.set(1, 0, 0);
+      N.normalize();
+      const B = new THREE.Vector3().crossVectors(T, N).normalize();
+      const capFactor = tuckCap && t < 0.16 ? 0.82 + smoothstep01(t / 0.16) * 0.18 : 1.0;
 
-      // Arrugas horizontales en axila, cara interna del codo y apilamiento suave justo encima del puño (nulo en t=1)
+      // Pliegues suaves naturales en axila, codo y justo encima del puño (sin ondulaciones exageradas)
       const endFade = 1 - smoothstep01((t - 0.94) / 0.06);
-      const armpitEnv = tuckCap ? Math.exp(-Math.pow((t - 0.2) / 0.095, 2)) : 0;
-      const elbowEnv = tuckCap ? Math.exp(-Math.pow((t - 0.54) / 0.125, 2)) : 0;
-      const cuffEnv = tuckCap ? Math.exp(-Math.pow((t - 0.87) / 0.06, 2)) * endFade : 0;
-      const gravitySlack = tuckCap ? Math.sin(t * Math.PI) * 0.0045 * endFade : 0;
+      const armpitEnv = tuckCap ? Math.exp(-Math.pow((t - 0.22) / 0.1, 2)) : 0;
+      const elbowEnv = tuckCap ? Math.exp(-Math.pow((t - 0.56) / 0.14, 2)) : 0;
+      const cuffEnv = tuckCap ? Math.exp(-Math.pow((t - 0.87) / 0.07, 2)) * endFade : 0;
+      const gravitySlack = tuckCap ? Math.sin(t * Math.PI) * 0.003 * endFade : 0;
 
       for (let j = 0; j <= radSegs; j++) {
         const phi = (j / radSegs) * Math.PI * 2;
         const sinP = Math.sin(phi);
         const cosP = Math.cos(phi);
-        const innerSide = Math.max(0, -cosP * side);
-        const fbm = tuckCap ? fbm3D(P.x * 7.2 + cosP * 0.8, P.y * 8.4 + t * 2.5, P.z * 7.2 + sinP * 0.8) : 0;
-        const elbowWrinkle = Math.sin(t * Math.PI * 18 + fbm * 2.0) * 0.0058 * elbowEnv * (0.28 + innerSide * 0.9);
-        const armpitWrinkle = Math.sin(t * Math.PI * 14 - phi * 1.5) * 0.0046 * armpitEnv * (0.4 + innerSide * 0.75);
-        const cuffStack = (0.0045 + Math.sin(t * Math.PI * 26 + cosP * 0.8) * 0.0038) * cuffEnv;
-        const foldRipple = tuckCap ? elbowWrinkle + armpitWrinkle + cuffStack + fbm * 0.0024 * endFade : 0;
+        const radX = cosP * N.x + sinP * B.x;
+        const innerSide = Math.max(0, -side * radX);
+        const fbm = tuckCap ? fbm3D(P.x * 6.5 + cosP * 0.7, P.y * 7.2 + t * 2.2, P.z * 6.5 + sinP * 0.7) : 0;
+        const elbowWrinkle = Math.sin(t * Math.PI * 10 + fbm * 2.0 + side * 0.5) * 0.0038 * elbowEnv * (0.3 + innerSide * 0.85);
+        const armpitWrinkle = Math.sin(t * Math.PI * 9 - phi) * 0.003 * armpitEnv * (0.35 + innerSide * 0.75);
+        const cuffStack = (0.0038 + Math.sin(t * Math.PI * 16 + cosP * 0.8) * 0.0026) * cuffEnv;
+        const foldRipple = tuckCap ? elbowWrinkle + armpitWrinkle + cuffStack + fbm * 0.0025 * endFade : 0;
 
-        const rad = ((rStart + (rEnd - rStart) * t) * capFactor + foldRipple) * (1 - 0.055 * Math.abs(sinP));
+        const rad = ((rStart + (rEnd - rStart) * t) * capFactor + foldRipple) * (1 - 0.045 * Math.abs(sinP));
         const vx = P.x + rad * (cosP * N.x + sinP * B.x);
         const vy = P.y + rad * (cosP * N.y + sinP * B.y) - gravitySlack * (1 - Math.abs(sinP) * 0.5);
         const vz = P.z + rad * (cosP * N.z + sinP * B.z);
@@ -1498,7 +1838,7 @@ function buildTubeSleeve(
 
   return {
     sleeveGeo: makeTaperedTube(curve, 72, bicepR, wristR, true),
-    cuffGeo: makeTaperedTube(cuffCurve, 12, wristR * 0.995, wristR * 0.94, false),
+    cuffGeo: makeTaperedTube(cuffCurve, 12, wristR * 0.99, wristR * 0.89, false),
   };
 }
 
@@ -1609,127 +1949,443 @@ function build3dButtons(
   return grp;
 }
 
+// Suelda normales en costuras cerradas u=0 / u=uSegs para continuidad C1 sin línea vertical
+function weldClosedRingNormals(g: THREE.BufferGeometry, rowCount: number, colStride: number) {
+  const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
+  for (let r = 0; r <= rowCount; r++) {
+    const i0 = r * (colStride + 1);
+    const iL = i0 + colStride;
+    const nx = nAttr.getX(i0) + nAttr.getX(iL);
+    const ny = nAttr.getY(i0) + nAttr.getY(iL);
+    const nz = nAttr.getZ(i0) + nAttr.getZ(iL);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+    nAttr.setXYZ(iL, nx / len, ny / len, nz / len);
+  }
+  nAttr.needsUpdate = true;
+}
+
+// Cuello tortuga plegado con arrugas horizontales asimétricas orgánicas estilo estudio editorial
+function buildFoldedTurtleneckGeometry(effW: number, effH: number): THREE.BufferGeometry {
+  const prof: [number, number][] = [
+    [0.0, 0.19],
+    [0.14, 0.17],
+    [0.38, 0.166],
+    [0.64, 0.176],
+    [0.84, 0.173],
+    [0.94, 0.158],
+    [1.0, 0.14],
+  ];
+  const yProf: [number, number][] = [
+    [0.0, -0.028],
+    [0.14, 0.004],
+    [0.38, 0.052],
+    [0.64, 0.112],
+    [0.84, 0.142],
+    [0.94, 0.134],
+    [1.0, 0.068],
+  ];
+  const segU = 64;
+  const segV = 28;
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
+
+  for (let iv = 0; iv <= segV; iv++) {
+    const v = iv / segV;
+    const baseR = sampleSmoothCurve(v, prof) * effW;
+    const baseY = sampleSmoothCurve(v, yProf) * Math.max(0.85, Math.min(1.15, effH));
+    const creaseEnv = Math.sin(v * Math.PI) * (v < 0.9 ? 1 : 0.25);
+
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = iu / segU;
+      const phi = u * Math.PI * 2;
+      const sinP = Math.sin(phi);
+      const cosP = Math.cos(phi);
+      // Pliegues naturales suaves en doblez y leve caída frontal del cuello tejido
+      const foldCrease =
+        (Math.sin(phi * 5 + v * 7.8 + 0.5) * 0.0042 + Math.cos(phi * 3 - v * 9.5) * 0.0028) * creaseEnv;
+      const rimWave = Math.sin(phi * 4 + 0.4) * 0.0038 * Math.pow(smoothstep01((v - 0.45) / 0.4), 0.9);
+      const frontSlouch = Math.max(0, cosP) * 0.009 * Math.sin(v * Math.PI * 0.85);
+      const rad = baseR + foldCrease;
+
+      const x = rad * sinP;
+      const z = rad * 0.76 * cosP;
+      const y = baseY + rimWave - frontSlouch;
+      pos.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * (segU + 1) + iu;
+      const b = a + 1;
+      const c = (iv + 1) * (segU + 1) + iu;
+      const d = c + 1;
+      idx.push(a, c, b);
+      idx.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  weldClosedRingNormals(geo, segV, segU);
+  return geo;
+}
+
+// Manopla / Mitón 3D orgánico sin cápsulas primitivas: palma curvada, fuelle real de pulgar y puño acanalado
+function buildMittenMeshGroup(
+  side: -1 | 1,
+  matBody: THREE.MeshPhysicalMaterial,
+  matRib: THREE.MeshPhysicalMaterial
+): THREE.Group {
+  const mGrp = new THREE.Group();
+  const palmSegU = 44;
+  const palmSegV = 30;
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const idx: number[] = [];
+
+  for (let iv = 0; iv <= palmSegV; iv++) {
+    const v = iv / palmSegV; // 0 = punta dedos, 1 = muñeca
+    const y = 0.34 - v * 0.5;
+    const tipDome = v < 0.28 ? Math.sin((v / 0.28) * Math.PI * 0.5) : 1.0;
+    const wristTaper = 1.0 - smoothstep01((v - 0.62) / 0.38) * 0.28;
+    const rx = 0.165 * Math.pow(tipDome, 0.72) * wristTaper;
+    const rz = 0.088 * Math.pow(tipDome, 0.76) * (1.0 - smoothstep01((v - 0.65) / 0.35) * 0.18);
+    const palmArchZ = Math.sin(v * Math.PI) * 0.016;
+    const wristCrease = Math.exp(-Math.pow((v - 0.88) / 0.06, 2)) * 0.0055;
+
+    for (let iu = 0; iu <= palmSegU; iu++) {
+      const u = iu / palmSegU;
+      const th = u * Math.PI * 2;
+      const ripple = Math.sin(th * 6 + v * 12) * wristCrease + (v > 0.1 ? fbm3D(Math.cos(th) * 2, v * 5, Math.sin(th) * 2) * 0.0025 : 0);
+      const x = Math.cos(th) * (rx + ripple);
+      const z = Math.sin(th) * (rz + ripple * 0.6) + palmArchZ * (1 - Math.abs(Math.cos(th)) * 0.4);
+      pos.push(x, y, z);
+      uvs.push(u, 1 - v);
+    }
+  }
+  for (let iv = 0; iv < palmSegV; iv++) {
+    for (let iu = 0; iu < palmSegU; iu++) {
+      const a = iv * (palmSegU + 1) + iu;
+      const b = a + 1;
+      const c = (iv + 1) * (palmSegU + 1) + iu;
+      const d = c + 1;
+      idx.push(a, c, b);
+      idx.push(b, c, d);
+    }
+  }
+  const palmGeo = new THREE.BufferGeometry();
+  palmGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  palmGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  palmGeo.setIndex(idx);
+  palmGeo.computeVertexNormals();
+  weldClosedRingNormals(palmGeo, palmSegV, palmSegU);
+  const palmMesh = new THREE.Mesh(palmGeo, matBody);
+  palmMesh.castShadow = true;
+  palmMesh.receiveShadow = true;
+  mGrp.add(palmMesh);
+
+  // Fuelle anatómico integrado del pulgar emergiendo suavemente desde el costado inferior de la palma
+  const tCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-side * 0.078, -0.095, 0.018),
+    new THREE.Vector3(-side * 0.168, -0.02, 0.036),
+    new THREE.Vector3(-side * 0.215, 0.078, 0.046),
+  ]);
+  const tSegs = 24;
+  const tRadSegs = 24;
+  const tPos: number[] = [];
+  const tUv: number[] = [];
+  const tIdx: number[] = [];
+  const tFrames = tCurve.computeFrenetFrames(tSegs, false);
+
+  for (let i = 0; i <= tSegs; i++) {
+    const t = i / tSegs;
+    const P = tCurve.getPointAt(t);
+    const N = tFrames.normals[i];
+    const B = tFrames.binormals[i];
+    const domeTip = t > 0.72 ? Math.pow(Math.max(0.001, 1 - (t - 0.72) / 0.28), 0.56) : 1.0;
+    const gussetFlare = t < 0.25 ? 1.18 - (t / 0.25) * 0.18 : 1.0;
+    const r = 0.056 * domeTip * gussetFlare;
+    for (let j = 0; j <= tRadSegs; j++) {
+      const phi = (j / tRadSegs) * Math.PI * 2;
+      const vx = P.x + r * (Math.cos(phi) * N.x + Math.sin(phi) * B.x);
+      const vy = P.y + r * (Math.cos(phi) * N.y + Math.sin(phi) * B.y);
+      const vz = P.z + r * 0.85 * (Math.cos(phi) * N.z + Math.sin(phi) * B.z);
+      tPos.push(vx, vy, vz);
+      tUv.push(j / tRadSegs, 1 - t);
+    }
+  }
+  for (let i = 0; i < tSegs; i++) {
+    for (let j = 0; j < tRadSegs; j++) {
+      const a = i * (tRadSegs + 1) + j;
+      const b = a + 1;
+      const c = (i + 1) * (tRadSegs + 1) + j;
+      const d = c + 1;
+      tIdx.push(a, b, c);
+      tIdx.push(b, d, c);
+    }
+  }
+  const thumbGeo = new THREE.BufferGeometry();
+  thumbGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+  thumbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tUv, 2));
+  thumbGeo.setIndex(tIdx);
+  thumbGeo.computeVertexNormals();
+  weldClosedRingNormals(thumbGeo, tSegs, tRadSegs);
+  const thumbMesh = new THREE.Mesh(thumbGeo, matBody);
+  thumbMesh.castShadow = true;
+  thumbMesh.receiveShadow = true;
+  mGrp.add(thumbMesh);
+
+  // Puño acanalado ceñido en muñeca con doblez textil inferior
+  const cuffPts = [
+    new THREE.Vector2(0.095, -0.355),
+    new THREE.Vector2(0.118, -0.348),
+    new THREE.Vector2(0.112, -0.255),
+    new THREE.Vector2(0.12, -0.15),
+    new THREE.Vector2(0.098, -0.14),
+  ];
+  const cuffGeo = new THREE.LatheGeometry(cuffPts, 40);
+  cuffGeo.scale(1, 1, 0.66);
+  const cuffMesh = new THREE.Mesh(cuffGeo, matRib);
+  cuffMesh.castShadow = true;
+  cuffMesh.receiveShadow = true;
+  mGrp.add(cuffMesh);
+  return mGrp;
+}
+
+// Calcetín 3D tejido en malla tubular anatómica continua: caña, talón en vueltas cortas y puntera remallada sin esferas
+function buildSockMeshGroup(
+  side: -1 | 1,
+  matBody: THREE.MeshPhysicalMaterial,
+  matRib: THREE.MeshPhysicalMaterial
+): THREE.Group {
+  const sGrp = new THREE.Group();
+  const spine = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.44, -0.02),
+    new THREE.Vector3(0, 0.14, -0.02),
+    new THREE.Vector3(0, -0.12, -0.036),
+    new THREE.Vector3(0, -0.225, 0.095),
+    new THREE.Vector3(0, -0.255, 0.285),
+    new THREE.Vector3(0, -0.268, 0.445),
+  ]);
+
+  const segs = 56;
+  const radSegs = 36;
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const cols: number[] = [];
+  const idx: number[] = [];
+  const rightVec = new THREE.Vector3(1, 0, 0);
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const P = spine.getPointAt(t);
+    const T = spine.getTangentAt(t).normalize();
+    const frontUp = new THREE.Vector3().crossVectors(T, rightVec).normalize();
+
+    const toeTaper = t > 0.84 ? Math.pow(Math.max(0.001, 1 - (t - 0.84) / 0.16), 0.56) : 1.0;
+    const legAnkle = t < 0.5 ? 0.132 - Math.sin((t / 0.5) * Math.PI) * 0.014 : 0.122 + Math.sin(((t - 0.5) / 0.34) * Math.PI) * 0.008;
+    const footFlatY = 1.0 - smoothstep01((t - 0.55) / 0.4) * 0.28;
+    const heelPocket = Math.exp(-Math.pow((t - 0.46) / 0.075, 2));
+    const ankleCrease = Math.exp(-Math.pow((t - 0.52) / 0.08, 2)) * 0.0045;
+
+    for (let j = 0; j <= radSegs; j++) {
+      const phi = (j / radSegs) * Math.PI * 2;
+      const cosP = Math.cos(phi);
+      const sinP = Math.sin(phi);
+      // En frame (rightVec, frontUp): sinP > 0 mira al frente/empeine; sinP < 0 mira atrás/talón
+      const rearSide = Math.max(0, -sinP);
+      const instepBump = Math.max(0, sinP) * Math.exp(-Math.pow((t - 0.58) / 0.09, 2)) * 0.012;
+      const heelExtrude = rearSide * heelPocket * 0.048;
+      const rLat = legAnkle * toeTaper;
+      const rVert = (legAnkle * footFlatY + heelExtrude + instepBump + Math.sin(t * 28 + cosP) * ankleCrease) * toeTaper;
+
+      const vx = P.x + rightVec.x * (cosP * rLat) + frontUp.x * (sinP * rVert);
+      const vy = P.y + rightVec.y * (cosP * rLat) + frontUp.y * (sinP * rVert);
+      const vz = P.z + rightVec.z * (cosP * rLat) + frontUp.z * (sinP * rVert);
+      pos.push(vx, vy, vz);
+      uvs.push(j / radSegs, 1 - t);
+
+      // Sutil sombreado textil natural en talón y puntera remallada
+      const zoneShade = 1.0 - heelPocket * rearSide * 0.08 - (t > 0.85 ? (t - 0.85) * 0.35 : 0);
+      cols.push(zoneShade, zoneShade, zoneShade);
+    }
+  }
+
+  for (let i = 0; i < segs; i++) {
+    for (let j = 0; j < radSegs; j++) {
+      const a = i * (radSegs + 1) + j;
+      const b = a + 1;
+      const c = (i + 1) * (radSegs + 1) + j;
+      const d = c + 1;
+      idx.push(a, b, c);
+      idx.push(b, d, c);
+    }
+  }
+
+  const sockGeo = new THREE.BufferGeometry();
+  sockGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  sockGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  sockGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  sockGeo.setIndex(idx);
+  sockGeo.computeVertexNormals();
+  weldClosedRingNormals(sockGeo, segs, radSegs);
+
+  const bodyMatV = matBody.clone();
+  bodyMatV.vertexColors = true;
+  applyWoolFiberShader(bodyMatV, 0.42, shadeColor(state.zones.body, 30));
+  const sockMesh = new THREE.Mesh(sockGeo, bodyMatV);
+  sockMesh.castShadow = true;
+  sockMesh.receiveShadow = true;
+  sGrp.add(sockMesh);
+
+  // Puño elástico doble en la parte superior de la caña
+  const cuffPts = [
+    new THREE.Vector2(0.118, 0.42),
+    new THREE.Vector2(0.138, 0.425),
+    new THREE.Vector2(0.144, 0.51),
+    new THREE.Vector2(0.146, 0.6),
+    new THREE.Vector2(0.125, 0.605),
+    new THREE.Vector2(0.116, 0.51),
+  ];
+  const cuffGeo = new THREE.LatheGeometry(cuffPts, 40);
+  const cuffMesh = new THREE.Mesh(cuffGeo, matRib);
+  cuffMesh.position.z = -0.02;
+  cuffMesh.castShadow = true;
+  cuffMesh.receiveShadow = true;
+  sGrp.add(cuffMesh);
+
+  sGrp.position.set(side * 0.24, 0.04, -0.06);
+  sGrp.rotation.y = side * 0.26;
+  sGrp.rotation.z = side * -0.04;
+  return sGrp;
+}
+
 function build3dAccessories(
   type: string,
   torsoMat: THREE.MeshPhysicalMaterial,
   ribMat: THREE.MeshPhysicalMaterial
 ): THREE.Group {
   const grp = new THREE.Group();
+  const bodyWoolMat = cloneWoolMaterial(torsoMat, 0.45, shadeColor(state.zones.body, 32), true);
+  const ribWoolMat = cloneWoolMaterial(ribMat, 0.55, '#DECBB4', true);
+
   if (type === 'beanie') {
-    const cuffMeshMat = torsoMat; // Reutilizamos DoubleSide limpio en gorro/accesorios
-    void cuffMeshMat;
-    // Doblez acanalado ancho — puntos ordenados de ABAJO hacia ARRIBA para normales exteriores correctas en LatheGeometry
+    // Doblez acanalado grueso con arruga suave
     const brimPts = [
-      new THREE.Vector2(0.285, -0.21),
-      new THREE.Vector2(0.325, -0.21),
-      new THREE.Vector2(0.352, -0.175),
-      new THREE.Vector2(0.356, -0.095),
-      new THREE.Vector2(0.345, -0.025),
-      new THREE.Vector2(0.305, -0.015),
+      new THREE.Vector2(0.286, -0.21),
+      new THREE.Vector2(0.328, -0.21),
+      new THREE.Vector2(0.354, -0.175),
+      new THREE.Vector2(0.358, -0.095),
+      new THREE.Vector2(0.346, -0.022),
+      new THREE.Vector2(0.305, -0.014),
     ];
-    const brimGeo = new THREE.LatheGeometry(brimPts, 56);
-    const brimMat = ribMat.clone();
-    brimMat.side = THREE.DoubleSide;
-    const brim = new THREE.Mesh(brimGeo, brimMat);
+    const brimGeo = new THREE.LatheGeometry(brimPts, 60);
+    const brim = new THREE.Mesh(brimGeo, ribWoolMat);
     brim.castShadow = true;
+    brim.receiveShadow = true;
     grp.add(brim);
 
-    // Copa del gorro — puntos ordenados de ABAJO hacia ARRIBA (encima del maniquí r_max=0.31)
-    const crownPts = [
-      new THREE.Vector2(0.318, -0.09),
-      new THREE.Vector2(0.338, 0.02),
-      new THREE.Vector2(0.336, 0.14),
-      new THREE.Vector2(0.312, 0.25),
-      new THREE.Vector2(0.262, 0.345),
-      new THREE.Vector2(0.185, 0.415),
-      new THREE.Vector2(0.095, 0.455),
-      new THREE.Vector2(0.0, 0.468),
+    // Copa paramétrica del gorro con 6 pliegues radiales reales de disminución hacia la corona
+    const crownProfileR: [number, number][] = [
+      [0.0, 0.318],
+      [0.18, 0.338],
+      [0.42, 0.335],
+      [0.64, 0.305],
+      [0.82, 0.242],
+      [0.93, 0.145],
+      [1.0, 0.0],
     ];
-    const crownMat = torsoMat.clone();
-    crownMat.side = THREE.DoubleSide;
-    const crown = new THREE.Mesh(new THREE.LatheGeometry(crownPts, 56), crownMat);
+    const crownProfileY: [number, number][] = [
+      [0.0, -0.09],
+      [0.18, 0.02],
+      [0.42, 0.155],
+      [0.64, 0.285],
+      [0.82, 0.382],
+      [0.93, 0.442],
+      [1.0, 0.468],
+    ];
+    const segU = 60;
+    const segV = 26;
+    const cPos: number[] = [];
+    const cUv: number[] = [];
+    const cIdx: number[] = [];
+    for (let iv = 0; iv <= segV; iv++) {
+      const v = iv / segV;
+      const baseR = sampleSmoothCurve(v, crownProfileR);
+      const baseY = sampleSmoothCurve(v, crownProfileY);
+      const dartEnv = smoothstep01((v - 0.5) / 0.38) * (1 - smoothstep01((v - 0.94) / 0.06));
+      for (let iu = 0; iu <= segU; iu++) {
+        const u = iu / segU;
+        const th = u * Math.PI * 2;
+        const crownDart = Math.cos(th * 6) * 0.0085 * dartEnv;
+        const r = Math.max(0, baseR + crownDart);
+        cPos.push(r * Math.sin(th), baseY, r * Math.cos(th));
+        cUv.push(u, v);
+      }
+    }
+    for (let iv = 0; iv < segV; iv++) {
+      for (let iu = 0; iu < segU; iu++) {
+        const a = iv * (segU + 1) + iu;
+        const b = a + 1;
+        const c = (iv + 1) * (segU + 1) + iu;
+        const d = c + 1;
+        cIdx.push(a, c, b);
+        cIdx.push(b, c, d);
+      }
+    }
+    const crownGeo = new THREE.BufferGeometry();
+    crownGeo.setAttribute('position', new THREE.Float32BufferAttribute(cPos, 3));
+    crownGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cUv, 2));
+    crownGeo.setIndex(cIdx);
+    crownGeo.computeVertexNormals();
+    weldClosedRingNormals(crownGeo, segV, segU);
+    const crown = new THREE.Mesh(crownGeo, bodyWoolMat);
     crown.castShadow = true;
+    crown.receiveShadow = true;
     grp.add(crown);
 
-    // Pompón esponjoso compuesto por mechones 3D
-    const pomGrp = new THREE.Group();
-    pomGrp.position.y = 0.52;
-    const basePom = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 24), ribMat);
-    basePom.castShadow = true;
-    pomGrp.add(basePom);
-    for (let i = 0; i < 22; i++) {
-      const phi = Math.acos(1 - (2 * (i + 0.5)) / 22);
+    // Pompón peludo denso con 48 mechones instanciados de lana orgánica (cero bolas lisas)
+    const tuftCount = 48;
+    const tuftGeo = new THREE.SphereGeometry(0.032, 10, 10);
+    const pomMesh = new THREE.InstancedMesh(tuftGeo, ribWoolMat, tuftCount);
+    pomMesh.position.y = 0.52;
+    pomMesh.castShadow = true;
+    const pDummy = new THREE.Object3D();
+    let pSeed = 2113;
+    const pRand = () => {
+      pSeed = (pSeed * 48271) % 2147483647;
+      return (pSeed - 1) / 2147483646;
+    };
+    for (let i = 0; i < tuftCount; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / tuftCount);
       const th = Math.PI * (1 + Math.sqrt(5)) * i;
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.042, 12, 12), ribMat);
-      puff.position.set(
-        0.08 * Math.sin(phi) * Math.cos(th),
-        0.08 * Math.cos(phi),
-        0.08 * Math.sin(phi) * Math.sin(th)
-      );
-      pomGrp.add(puff);
+      const dist = 0.055 + pRand() * 0.042;
+      const sc = 0.68 + pRand() * 0.52;
+      pDummy.position.set(dist * Math.sin(phi) * Math.cos(th), dist * Math.cos(phi), dist * Math.sin(phi) * Math.sin(th));
+      pDummy.scale.set(sc, sc * (0.85 + pRand() * 0.3), sc);
+      pDummy.updateMatrix();
+      pomMesh.setMatrixAt(i, pDummy.matrix);
     }
-    grp.add(pomGrp);
+    pomMesh.instanceMatrix.needsUpdate = true;
+    grp.add(pomMesh);
   } else if (type === 'mittens') {
-    [-1, 1].forEach((side) => {
-      const mGrp = new THREE.Group();
-      mGrp.position.set(side * 0.34, 0, 0);
-      mGrp.rotation.z = side * -0.06;
-
-      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.38, 12, 28), torsoMat);
-      palm.scale.set(1, 1, 0.55);
-      palm.position.y = 0.1;
-      palm.castShadow = true;
-      mGrp.add(palm);
-
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.16, 8, 20), torsoMat);
-      thumb.scale.set(1, 1, 0.72);
-      thumb.position.set(-side * 0.18, -0.02, 0.03);
-      thumb.rotation.z = side * 0.65;
-      thumb.castShadow = true;
-      mGrp.add(thumb);
-
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.16, 0.22, 28), ribMat);
-      cuff.scale.set(1, 1, 0.62);
-      cuff.position.y = -0.26;
-      cuff.castShadow = true;
-      mGrp.add(cuff);
-
-      grp.add(mGrp);
+    ([-1, 1] as const).forEach((side) => {
+      const mitten = buildMittenMeshGroup(side, bodyWoolMat, ribWoolMat);
+      mitten.position.set(side * 0.29, 0.04, 0);
+      mitten.rotation.z = side * -0.08;
+      mitten.rotation.y = side * -0.22;
+      grp.add(mitten);
     });
   } else {
-    // Par de calcetines 3D
-    [-1, 1].forEach((side) => {
-      const sGrp = new THREE.Group();
-      sGrp.position.set(side * 0.35, 0.06, 0);
-
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.62, 28), torsoMat);
-      leg.position.y = 0.14;
-      leg.castShadow = true;
-      sGrp.add(leg);
-
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.148, 0.16, 28), ribMat);
-      cuff.position.y = 0.49;
-      cuff.castShadow = true;
-      sGrp.add(cuff);
-
-      const footCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.14, 0),
-        new THREE.Vector3(side * 0.05, -0.26, 0.16),
-        new THREE.Vector3(side * 0.08, -0.28, 0.42),
-      ]);
-      const foot = new THREE.Mesh(new THREE.TubeGeometry(footCurve, 20, 0.13, 24, false), torsoMat);
-      foot.castShadow = true;
-      sGrp.add(foot);
-
-      const heel = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 20), ribMat);
-      heel.position.set(0, -0.22, -0.05);
-      sGrp.add(heel);
-
-      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.128, 20, 20), ribMat);
-      toe.position.set(side * 0.08, -0.28, 0.44);
-      sGrp.add(toe);
-
-      grp.add(sGrp);
+    ([-1, 1] as const).forEach((side) => {
+      grp.add(buildSockMeshGroup(side, bodyWoolMat, ribWoolMat));
     });
   }
   return grp;
@@ -1737,6 +2393,7 @@ function build3dAccessories(
 
 export function rebuild3dGarment() {
   if (!isInitialized || !garmentRoot || !mannequinGroup || !scene) return;
+  ensureNanoBananaTextures();
 
   outerFuzzShells = [];
   transientTexs.forEach((t) => t.dispose());
@@ -1746,9 +2403,8 @@ export function rebuild3dGarment() {
 
   const pbr = build3dGarmentTextures();
   const yarnProf = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
-  const gaugeBump = state.gauge === 'chunky' ? 0.052 : state.gauge === 'fine' ? 0.024 : 0.038;
-  const bumpScale = state.realisticTexture ? gaugeBump * (0.45 + (state.yarnLook / 100) * 0.65) : 0.005;
   const fuzzRatio = Math.max(0.1, (state.yarnFuzz ?? yarnProf.fuzz) / 100);
+  const vBlend = state.realisticTexture ? Math.min(1.0, 0.35 + (state.yarnLook / 100) * 0.72) : 0.2;
   const sheenColor = new THREE.Color(shadeColor(state.zones.body, 38));
 
   const swapTex = (prev: THREE.CanvasTexture | null, canvas: HTMLCanvasElement, srgb: boolean, repX = 1, repY = 1) => {
@@ -1764,6 +2420,36 @@ export function rebuild3dGarment() {
     return tex;
   };
 
+  const swapGridTex = (prev: THREE.CanvasTexture | null, canvas: HTMLCanvasElement) => {
+    prev?.dispose();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  currentTorsoGridTex = swapGridTex(currentTorsoGridTex, pbr.torsoColorGrid);
+  currentSleeveGridTex = swapGridTex(currentSleeveGridTex, pbr.sleeveColorGrid);
+
+  const torsoCols = pbr.torsoFrontCols * 2;
+  const torsoRows = pbr.torsoRows;
+  const sleeveCols = pbr.sleeveCols;
+  const sleeveRows = pbr.sleeveRows;
+  const useNano = !!(
+    nanoReady &&
+    nanoKnitAlbedoTex &&
+    nanoKnitNormalTex &&
+    nanoKnitAoTex &&
+    nanoRibAlbedoTex &&
+    nanoRibNormalTex &&
+    nanoRibAoTex
+  );
+
   currentTorsoAlbedoTex = swapTex(currentTorsoAlbedoTex, pbr.torsoAlbedo, true);
   currentTorsoBumpTex = swapTex(currentTorsoBumpTex, pbr.torsoBump, false);
   currentTorsoNormalTex = swapTex(currentTorsoNormalTex, pbr.torsoNormal, false);
@@ -1773,80 +2459,123 @@ export function rebuild3dGarment() {
   currentSleeveBumpTex = swapTex(currentSleeveBumpTex, pbr.sleeveBump, false);
   currentSleeveNormalTex = swapTex(currentSleeveNormalTex, pbr.sleeveNormal, false);
   currentSleeveAoTex = swapTex(currentSleeveAoTex, pbr.sleeveAo, false);
-  currentRibAlbedoTex = swapTex(currentRibAlbedoTex, pbr.ribAlbedo, true, 3, 1);
-  currentRibBumpTex = swapTex(currentRibBumpTex, pbr.ribBump, false, 3, 1);
-  currentRibNormalTex = swapTex(currentRibNormalTex, pbr.ribNormal, false, 3, 1);
-  currentRibAoTex = swapTex(currentRibAoTex, pbr.ribAo, false, 3, 1);
+  currentRibAlbedoTex = swapTex(currentRibAlbedoTex, pbr.ribAlbedo, true, 15, 1.15);
+  currentRibBumpTex = swapTex(currentRibBumpTex, pbr.ribBump, false, 15, 1.15);
+  currentRibNormalTex = swapTex(currentRibNormalTex, pbr.ribNormal, false, 15, 1.15);
+  currentRibAoTex = swapTex(currentRibAoTex, pbr.ribAo, false, 15, 1.15);
 
-  const normPower = state.realisticTexture ? 0.95 + (state.yarnLook / 100) * 0.45 : 0.25;
+  const torsoMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitAlbedoTex!, torsoCols / 8, torsoRows / 12)
+    : currentTorsoAlbedoTex;
+  const torsoNormalMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitNormalTex!, torsoCols / 8, torsoRows / 12)
+    : currentTorsoNormalTex;
+  const torsoAoMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitAoTex!, torsoCols / 8, torsoRows / 12)
+    : currentTorsoAoTex;
+
+  const sleeveMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitAlbedoTex!, sleeveCols / 8, sleeveRows / 12)
+    : currentSleeveAlbedoTex;
+  const sleeveNormalMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitNormalTex!, sleeveCols / 8, sleeveRows / 12)
+    : currentSleeveNormalTex;
+  const sleeveAoMap: THREE.Texture = useNano
+    ? cloneNanoTex(nanoKnitAoTex!, sleeveCols / 8, sleeveRows / 12)
+    : currentSleeveAoTex;
+
+  const ribMap: THREE.Texture = useNano ? cloneNanoTex(nanoRibAlbedoTex!, 15, 1.15) : currentRibAlbedoTex;
+  const ribNormalMap: THREE.Texture = useNano ? cloneNanoTex(nanoRibNormalTex!, 15, 1.15) : currentRibNormalTex;
+  const ribAoMap: THREE.Texture = useNano ? cloneNanoTex(nanoRibAoTex!, 15, 1.15) : currentRibAoTex;
+
+  const normPower = state.realisticTexture ? 1.15 + (state.yarnLook / 100) * 0.65 : 0.25;
   const torsoMat = new THREE.MeshPhysicalMaterial({
-    map: currentTorsoAlbedoTex,
-    normalMap: currentTorsoNormalTex,
+    map: torsoMap,
+    normalMap: torsoNormalMap,
     normalScale: new THREE.Vector2(normPower, normPower),
-    bumpMap: currentTorsoBumpTex,
-    bumpScale,
-    aoMap: currentTorsoAoTex,
-    aoMapIntensity: 0.6,
-    roughnessMap: currentTorsoRoughTex,
-    roughness: 0.95,
+    aoMap: torsoAoMap,
+    aoMapIntensity: useNano ? 0.56 : 0.35,
+    roughnessMap: useNano ? undefined : currentTorsoRoughTex,
+    roughness: 0.94,
     metalness: 0.0,
-    specularIntensity: 0.05,
-    sheen: fuzzRatio * 0.68,
+    specularIntensity: 0.04,
+    sheen: fuzzRatio * 0.65,
     sheenRoughness: 0.88,
     sheenColor,
   });
+  applyWoolFiberShader(torsoMat, {
+    fuzzAmount: fuzzRatio,
+    sheenHex: shadeColor(state.zones.body, 32),
+    colorGridTex: currentTorsoGridTex,
+    gridCols: torsoCols,
+    gridRows: torsoRows,
+    vBlend,
+  });
 
   const sleeveMat = new THREE.MeshPhysicalMaterial({
-    map: currentSleeveAlbedoTex,
-    normalMap: currentSleeveNormalTex,
+    map: sleeveMap,
+    normalMap: sleeveNormalMap,
     normalScale: new THREE.Vector2(normPower, normPower),
-    bumpMap: currentSleeveBumpTex,
-    bumpScale,
-    aoMap: currentSleeveAoTex,
-    aoMapIntensity: 0.6,
-    roughness: 0.95,
+    aoMap: sleeveAoMap,
+    aoMapIntensity: useNano ? 0.56 : 0.35,
+    roughness: 0.94,
     metalness: 0.0,
-    specularIntensity: 0.05,
-    sheen: fuzzRatio * 0.68,
+    specularIntensity: 0.04,
+    sheen: fuzzRatio * 0.65,
     sheenRoughness: 0.88,
     sheenColor: new THREE.Color(shadeColor(state.sleevesSameAsBody ? state.zones.body : state.zones.sleeves, 32)),
   });
+  applyWoolFiberShader(sleeveMat, {
+    fuzzAmount: fuzzRatio,
+    sheenHex: shadeColor(state.sleevesSameAsBody ? state.zones.body : state.zones.sleeves, 32),
+    colorGridTex: currentSleeveGridTex,
+    gridCols: sleeveCols,
+    gridRows: sleeveRows,
+    vBlend,
+  });
 
   const ribMat = new THREE.MeshPhysicalMaterial({
-    map: currentRibAlbedoTex,
-    normalMap: currentRibNormalTex,
+    color: new THREE.Color(useNano ? state.zones.rib : '#FFFFFF'),
+    map: ribMap,
+    normalMap: ribNormalMap,
     normalScale: new THREE.Vector2(normPower * 1.15, normPower * 1.15),
-    bumpMap: currentRibBumpTex,
-    bumpScale: bumpScale * 1.1,
-    aoMap: currentRibAoTex,
-    aoMapIntensity: 0.48,
+    aoMap: ribAoMap,
+    aoMapIntensity: useNano ? 0.54 : 0.35,
     roughness: 0.92,
     metalness: 0.0,
-    specularIntensity: 0.06,
+    specularIntensity: 0.05,
     sheen: 0.9,
     sheenRoughness: 0.85,
     sheenColor: new THREE.Color('#DECBB4'),
   });
+  applyWoolFiberShader(ribMat, {
+    fuzzAmount: Math.max(0.35, fuzzRatio),
+    sheenHex: '#DECBB4',
+    isRib: useNano,
+    vBlend,
+  });
 
   const makeScaledRibMat = (repX: number, repY = 1, doubleSide = false) => {
-    const cloneRib = (src: THREE.CanvasTexture | null) => {
+    const cloneRib = (src: THREE.Texture | null) => {
       if (!src) return null;
       const t = src.clone();
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(repX, repY);
+      t.anisotropy = 8;
       t.needsUpdate = true;
       transientTexs.push(t);
       return t;
     };
-    const m = ribMat.clone();
-    m.map = cloneRib(currentRibAlbedoTex);
-    m.normalMap = cloneRib(currentRibNormalTex);
-    m.bumpMap = cloneRib(currentRibBumpTex);
-    m.aoMap = cloneRib(currentRibAoTex);
-    if (doubleSide) m.side = THREE.DoubleSide;
+    const m = cloneWoolMaterial(ribMat, Math.max(0.35, fuzzRatio), '#DECBB4', doubleSide);
+    m.map = cloneRib(ribMap);
+    m.normalMap = cloneRib(ribNormalMap);
+    m.aoMap = cloneRib(ribAoMap);
     return m;
   };
-  const cuffRibMat = makeScaledRibMat(1.55, 0.85);
-  const neckRibMat = makeScaledRibMat(1.9, 0.85, true);
+  const cuffRibMat = makeScaledRibMat(5.5, 0.95);
+  const neckRibMat = makeScaledRibMat(11, 1.35, true);
+  const bandRibMat = makeScaledRibMat(13, 1.0, true);
 
   const type = state.sweaterType;
   const wScale = Math.max(0.75, Math.min(1.25, (state.measurements.widthCm || 52) / 52));
@@ -1871,13 +2600,13 @@ export function rebuild3dGarment() {
     torsoMat.side = THREE.DoubleSide;
   }
 
-  // 1. Torso 3D + 3 capas concéntricas de pelusa de lana (Shell Texturing)
+  // 1. Torso 3D + capas concéntricas de pelusa de lana (Shell Texturing)
   const torsoGeo = buildTorsoGeometry(torsoP);
   const torsoMesh = new THREE.Mesh(torsoGeo, torsoMat);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   garmentRoot.add(torsoMesh);
-  addFurShellLayers(torsoGeo, currentTorsoAlbedoTex, fuzzRatio, 5, 5, garmentRoot);
+  addFurShellLayers(torsoGeo, torsoMap, fuzzRatio, 5, 5, garmentRoot, currentTorsoGridTex, torsoCols, torsoRows);
 
   // 2. Pretina acanalada inferior empatada exactamente con el borde inferior del torso (v=1.0, cero aletas laterales)
   const seamLeft = evalTorsoPoint(torsoP, Math.PI, 1.0);
@@ -1885,15 +2614,17 @@ export function rebuild3dGarment() {
   const rxEdge = Math.abs(seamLeft.x);
   const rzEdge = Math.abs(seamFront.z);
   const hemTopRx = rxEdge * 0.998;
-  const hemBotRx = rxEdge * 0.948;
+  const hemBotRx = rxEdge * 0.946;
   const hemTopRz = rzEdge * 0.998;
-  const hemBotRz = rzEdge * 0.948;
+  const hemBotRz = rzEdge * 0.946;
 
   if (!isPoncho && !isBolero) {
     const hemPts = [
       new THREE.Vector2(Math.max(0.1, hemBotRx - 0.022), botY - 0.092),
-      new THREE.Vector2(hemBotRx, botY - 0.086),
-      new THREE.Vector2(hemTopRx * 0.985, botY - 0.03),
+      new THREE.Vector2(hemBotRx, botY - 0.088),
+      new THREE.Vector2(hemBotRx * 0.995 + hemTopRx * 0.005, botY - 0.068),
+      new THREE.Vector2(hemBotRx * 0.55 + hemTopRx * 0.45, botY - 0.046),
+      new THREE.Vector2(hemTopRx * 0.988, botY - 0.022),
       new THREE.Vector2(hemTopRx, botY + 0.002),
       new THREE.Vector2(Math.max(0.1, hemTopRx - 0.02), botY + 0.016),
     ];
@@ -1914,8 +2645,7 @@ export function rebuild3dGarment() {
     ];
     const bolHemGeo = new THREE.LatheGeometry(bolHemPts, 64, gapPhi, Math.PI * 2 - gapPhi * 2);
     bolHemGeo.scale(1, 1, hemTopRz / Math.max(0.1, hemTopRx));
-    const bolHemMat = ribMat.clone();
-    bolHemMat.side = THREE.DoubleSide;
+    const bolHemMat = cloneWoolMaterial(ribMat, Math.max(0.35, fuzzRatio), '#DECBB4', true);
     const bolHemMesh = new THREE.Mesh(bolHemGeo, bolHemMat);
     bolHemMesh.castShadow = true;
     bolHemMesh.receiveShadow = true;
@@ -1956,42 +2686,36 @@ export function rebuild3dGarment() {
       pNorms.push(N);
     }
     const ponchoCollarGeo = buildContouredRibStrip(pPts, pNorms, 0.048 * Math.min(1.12, effW), 0.017, true);
-    const ponchoCollarMat = ribMat.clone();
-    ponchoCollarMat.side = THREE.DoubleSide;
+    const ponchoCollarMat = makeScaledRibMat(13, 1.0, true);
     const ponchoCollar = new THREE.Mesh(ponchoCollarGeo, ponchoCollarMat);
     ponchoCollar.castShadow = true;
     ponchoCollar.receiveShadow = true;
     garmentRoot.add(ponchoCollar);
   } else if (type === 'turtleneck' || type === 'halfzip') {
     const hNeck = type === 'turtleneck' ? 0.148 : 0.132;
-    const tnPts =
-      type === 'turtleneck'
-        ? [
-            new THREE.Vector2(0.184 * effW, -0.01),
-            new THREE.Vector2(0.158 * effW, 0.01),
-            new THREE.Vector2(0.162 * effW, 0.068),
-            new THREE.Vector2(0.188 * effW, 0.092),
-            new THREE.Vector2(0.193 * effW, 0.122),
-            new THREE.Vector2(0.184 * effW, hNeck),
-            new THREE.Vector2(0.164 * effW, hNeck - 0.004),
-            new THREE.Vector2(0.149 * effW, 0.078),
-          ]
-        : [
-            new THREE.Vector2(0.18 * effW, -0.008),
-            new THREE.Vector2(0.156 * effW, 0.012),
-            new THREE.Vector2(0.162 * effW, hNeck * 0.52),
-            new THREE.Vector2(0.168 * effW, hNeck * 0.88),
-            new THREE.Vector2(0.156 * effW, hNeck),
-            new THREE.Vector2(0.144 * effW, hNeck * 0.5),
-          ];
-    const openGapZip = type === 'halfzip' ? 0.088 : 0;
     const tnGeo =
-      type === 'halfzip'
-        ? new THREE.LatheGeometry(tnPts, 48, openGapZip, Math.PI * 2 - openGapZip * 2)
-        : new THREE.LatheGeometry(tnPts, 48);
-    tnGeo.scale(1, 1, 0.76);
+      type === 'turtleneck'
+        ? buildFoldedTurtleneckGeometry(effW, effH)
+        : (() => {
+            const g = new THREE.LatheGeometry(
+              [
+                new THREE.Vector2(0.198 * effW, -0.042),
+                new THREE.Vector2(0.168 * effW, -0.008),
+                new THREE.Vector2(0.158 * effW, 0.022),
+                new THREE.Vector2(0.164 * effW, hNeck * 0.52),
+                new THREE.Vector2(0.17 * effW, hNeck * 0.88),
+                new THREE.Vector2(0.156 * effW, hNeck),
+                new THREE.Vector2(0.144 * effW, hNeck * 0.5),
+              ],
+              48,
+              0.088,
+              Math.PI * 2 - 0.088 * 2
+            );
+            g.scale(1, 1, 0.76);
+            return g;
+          })();
     const tnMesh = new THREE.Mesh(tnGeo, neckRibMat);
-    tnMesh.position.y = neckY - 0.018;
+    tnMesh.position.y = neckY - 0.016;
     tnMesh.castShadow = true;
     tnMesh.receiveShadow = true;
     garmentRoot.add(tnMesh);
@@ -2046,19 +2770,24 @@ export function rebuild3dGarment() {
     // Capucha relajada de doble pared sin cuello alto marrón + cordones cruzados con gravedad + bolsillo canguro trapezoidal
     const hoodMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(state.zones.body),
-      normalMap: currentTorsoNormalTex,
-      normalScale: new THREE.Vector2(normPower * 0.72, normPower * 0.72),
-      bumpMap: currentTorsoBumpTex,
-      bumpScale: bumpScale * 0.75,
-      aoMap: currentTorsoAoTex,
-      aoMapIntensity: 0.42,
+      map: useNano && nanoKnitAlbedoTex ? cloneNanoTex(nanoKnitAlbedoTex, 7, 4.5) : null,
+      normalMap: useNano && nanoKnitNormalTex ? cloneNanoTex(nanoKnitNormalTex, 7, 4.5) : currentTorsoNormalTex,
+      normalScale: new THREE.Vector2(normPower * 0.85, normPower * 0.85),
+      aoMap: useNano && nanoKnitAoTex ? cloneNanoTex(nanoKnitAoTex, 7, 4.5) : currentTorsoAoTex,
+      aoMapIntensity: 0.45,
       roughness: 0.94,
       metalness: 0.0,
-      specularIntensity: 0.05,
+      specularIntensity: 0.04,
       sheen: 0.85,
       sheenRoughness: 0.86,
       sheenColor: new THREE.Color('#F3EBDC'),
       side: THREE.DoubleSide,
+    });
+    applyWoolFiberShader(hoodMat, {
+      fuzzAmount: fuzzRatio,
+      sheenHex: shadeColor(state.zones.body, 32),
+      isRib: useNano,
+      vBlend,
     });
 
     const hoodGeo = buildFoldedHoodGeometry(torsoP);
@@ -2067,46 +2796,43 @@ export function rebuild3dGarment() {
     hoodMesh.receiveShadow = true;
     garmentRoot.add(hoodMesh);
 
-    const pocketMat = torsoMat.clone();
-    pocketMat.side = THREE.DoubleSide;
-    pocketMat.vertexColors = true;
+    const pocketMat = cloneWoolMaterial(torsoMat, fuzzRatio, shadeColor(state.zones.body, 32), true, true);
     const pocketMesh = new THREE.Mesh(buildContouredPocketGeometry(torsoP), pocketMat);
     pocketMesh.castShadow = true;
     pocketMesh.receiveShadow = true;
     garmentRoot.add(pocketMesh);
 
-    // Puños diagonales ~45° en el bolsillo canguro (sin barras horizontales negras ni ojales flotantes)
+    // Puños diagonales ~45° en el bolsillo canguro limpiamente encuadrados arriba de la pretina
     ([-1, 1] as const).forEach((edgeSign) => {
       const wPts: THREE.Vector3[] = [];
       const wNorms: THREE.Vector3[] = [];
       const wSteps = 20;
       for (let i = 0; i <= wSteps; i++) {
-        const ty = 0.04 + (i / wSteps) * 0.93;
-        const vT = 0.65 + ty * 0.335;
+        const ty = 0.08 + (i / wSteps) * 0.82;
+        const vT = 0.65 + ty * 0.31;
         const slantT = Math.min(1, ty / 0.74);
-        const hSpan = (0.142 + slantT * 0.106) * Math.PI;
+        const hSpan = (0.142 + slantT * 0.102) * Math.PI;
         const th = Math.PI * 0.5 + edgeSign * hSpan;
         const pt = evalTorsoPoint(torsoP, th, vT);
         const N = new THREE.Vector3(-Math.cos(th) * 0.24, 0.02, Math.sin(th) * 0.97).normalize();
         const edgeTap = Math.sin((i / wSteps) * Math.PI);
-        pt.addScaledVector(N, 0.004 + 0.006 * Math.pow(edgeTap, 0.45));
+        pt.addScaledVector(N, 0.004 + 0.0055 * Math.pow(edgeTap, 0.45));
         wPts.push(pt);
         wNorms.push(N);
       }
-      const weltGeo = buildContouredRibStrip(wPts, wNorms, 0.024 * Math.min(1.12, effW), 0.013, false);
-      const weltMesh = new THREE.Mesh(weltGeo, ribMat);
+      const weltGeo = buildContouredRibStrip(wPts, wNorms, 0.022 * Math.min(1.12, effW), 0.012, false);
+      const weltMesh = new THREE.Mesh(weltGeo, bandRibMat);
       weltMesh.castShadow = true;
       weltMesh.receiveShadow = true;
       garmentRoot?.add(weltMesh);
     });
 
-    // Dos cordones de lana tejida saliendo del cruce frontal del escote
+    // Ojales metálicos y cordones tejidos saliendo del cruce frontal del escote
+    const eyeletMat = new THREE.MeshStandardMaterial({ color: '#A6ACB5', metalness: 0.78, roughness: 0.32 });
     const cordMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(state.zones.body).lerp(new THREE.Color(state.zones.rib), 0.58),
-      normalMap: currentRibNormalTex,
+      color: new THREE.Color(state.zones.body).lerp(new THREE.Color(state.zones.rib), 0.45),
+      normalMap: useNano && nanoRibNormalTex ? cloneNanoTex(nanoRibNormalTex, 2, 10) : currentRibNormalTex,
       normalScale: new THREE.Vector2(0.85, 0.85),
-      bumpMap: currentRibBumpTex,
-      bumpScale: bumpScale * 0.65,
       roughness: 0.92,
       sheen: 0.88,
       sheenColor: new THREE.Color('#DECBB4'),
@@ -2114,9 +2840,11 @@ export function rebuild3dGarment() {
     ([-1, 1] as const).forEach((cSign) => {
       const cordYTop = neckY - 0.068 * effH;
       const cordYBot = neckY - 0.285 * effH;
+      const eyelet = new THREE.Mesh(new THREE.TorusGeometry(0.0075, 0.002, 8, 16), eyeletMat);
+      eyelet.position.set(cSign * 0.022, cordYTop + 0.012, surfaceFrontZAtY(cordYTop + 0.012) + 0.018);
       const cCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(cSign * -0.014, cordYTop + 0.012, surfaceFrontZAtY(cordYTop + 0.012) + 0.022),
-        new THREE.Vector3(cSign * 0.028, cordYTop - 0.036, surfaceFrontZAtY(cordYTop - 0.036) + 0.021),
+        new THREE.Vector3(cSign * 0.022, cordYTop + 0.012, surfaceFrontZAtY(cordYTop + 0.012) + 0.021),
+        new THREE.Vector3(cSign * 0.029, cordYTop - 0.04, surfaceFrontZAtY(cordYTop - 0.04) + 0.021),
         new THREE.Vector3(cSign * 0.036, neckY - 0.18 * effH, surfaceFrontZAtY(neckY - 0.18 * effH) + 0.019),
         new THREE.Vector3(cSign * 0.039, cordYBot, surfaceFrontZAtY(cordYBot) + 0.017),
       ]);
@@ -2125,7 +2853,7 @@ export function rebuild3dGarment() {
       const knot = new THREE.Mesh(new THREE.SphereGeometry(0.0102, 10, 10), cordMat);
       knot.position.set(cSign * 0.039, cordYBot, surfaceFrontZAtY(cordYBot) + 0.017);
       knot.castShadow = true;
-      garmentRoot?.add(cord, knot);
+      garmentRoot?.add(eyelet, cord, knot);
     });
   } else if (isBolero) {
     // Dos tapetas anchas continuas (nuca -> escote -> borde recto abierto hasta la base de la pretina sin botón)
@@ -2173,17 +2901,13 @@ export function rebuild3dGarment() {
       pNorms.push(bottomN);
 
       const placketGeo = buildContouredRibStrip(pPts, pNorms, bolW, bandThickness * 1.08, false);
-      const placketMat = ribMat.clone();
-      placketMat.side = THREE.DoubleSide;
-      const placketMesh = new THREE.Mesh(placketGeo, placketMat);
+      const placketMesh = new THREE.Mesh(placketGeo, bandRibMat);
       placketMesh.castShadow = true;
       placketMesh.receiveShadow = true;
       garmentRoot?.add(placketMesh);
     });
   } else if (type === 'shawl') {
-    const shawlMat = ribMat.clone();
-    shawlMat.side = THREE.DoubleSide;
-    const shawlMesh = new THREE.Mesh(buildShawlCollarGeometry(torsoP), shawlMat);
+    const shawlMesh = new THREE.Mesh(buildShawlCollarGeometry(torsoP), bandRibMat);
     shawlMesh.castShadow = true;
     shawlMesh.receiveShadow = true;
     garmentRoot.add(shawlMesh);
@@ -2210,14 +2934,12 @@ export function rebuild3dGarment() {
       vNorms.push(N);
     }
     const collarGeo = buildContouredRibStrip(vPts, vNorms, bandWidth * 0.85, bandThickness * 0.95, true);
-    const collarMesh = new THREE.Mesh(collarGeo, ribMat);
+    const collarMesh = new THREE.Mesh(collarGeo, bandRibMat);
     collarMesh.castShadow = true;
     collarMesh.receiveShadow = true;
     garmentRoot.add(collarMesh);
   } else if (type === 'polo') {
-    const poloCollarMat = ribMat.clone();
-    poloCollarMat.side = THREE.DoubleSide;
-    const poloCollarMesh = new THREE.Mesh(buildPoloCollarGeometry(torsoP), poloCollarMat);
+    const poloCollarMesh = new THREE.Mesh(buildPoloCollarGeometry(torsoP), bandRibMat);
     poloCollarMesh.castShadow = true;
     poloCollarMesh.receiveShadow = true;
     garmentRoot.add(poloCollarMesh);
@@ -2230,7 +2952,7 @@ export function rebuild3dGarment() {
       0.004,
       torsoP.isBoat ? 0.004 : 0.009
     );
-    const collarMesh = new THREE.Mesh(collarGeo, ribMat);
+    const collarMesh = new THREE.Mesh(collarGeo, bandRibMat);
     collarMesh.castShadow = true;
     collarMesh.receiveShadow = true;
     garmentRoot.add(collarMesh);
@@ -2238,9 +2960,10 @@ export function rebuild3dGarment() {
 
   // Ribetes acanalados en sisas + relleno anatómico de lino del maniquí dentro de la sisa en Sin Mangas (vest)
   if (isVest) {
+    const vestLinenTex = nanoLinenTex ? cloneNanoTex(nanoLinenTex, 2.2, 2.2) : createLinenMannequinTexture();
     const innerLinenCapMat = new THREE.MeshStandardMaterial({
-      map: createLinenMannequinTexture(),
-      color: new THREE.Color('#E8DEC8'),
+      map: vestLinenTex,
+      color: new THREE.Color(nanoLinenTex ? '#EFE6D7' : '#E8DEC8'),
       roughness: 0.92,
       metalness: 0.0,
       side: THREE.DoubleSide,
@@ -2320,7 +3043,7 @@ export function rebuild3dGarment() {
         innerArmMat
       );
       const armTrimGeo = buildContouredRibStrip(aPts, aNorms, 0.044, 0.017, true);
-      const armTrim = new THREE.Mesh(armTrimGeo, ribMat);
+      const armTrim = new THREE.Mesh(armTrimGeo, bandRibMat);
       armTrim.castShadow = true;
       armTrim.receiveShadow = true;
       garmentRoot?.add(linenPlug, shadowRim, armTrim);
@@ -2341,7 +3064,7 @@ export function rebuild3dGarment() {
       plNorms.push(new THREE.Vector3(0, 0.06, 1).normalize());
     }
     const plGeo = buildContouredRibStrip(plPts, plNorms, bandWidth, bandThickness, false);
-    const plMesh = new THREE.Mesh(plGeo, ribMat);
+    const plMesh = new THREE.Mesh(plGeo, bandRibMat);
     plMesh.castShadow = true;
     plMesh.receiveShadow = true;
     garmentRoot.add(plMesh);
@@ -2355,14 +3078,14 @@ export function rebuild3dGarment() {
       poloNorms.push(new THREE.Vector3(0, 0.06, 1).normalize());
     }
     const poloGeo = buildContouredRibStrip(poloPts, poloNorms, bandWidth * 0.85, bandThickness, false);
-    const plMesh = new THREE.Mesh(poloGeo, ribMat);
+    const plMesh = new THREE.Mesh(poloGeo, bandRibMat);
     plMesh.castShadow = true;
     garmentRoot.add(plMesh);
   }
 
   // Bolsillos parche 3D tejidos con bisel limpio y puño acanalado en cárdigan, cuello chal, chaleco y túnica
   if (type === 'cardigan' || type === 'shawl' || isVest || torsoP.isTunic) {
-    garmentRoot.add(buildPatchPocketGroup(torsoP, torsoMat, ribMat));
+    garmentRoot.add(buildPatchPocketGroup(torsoP, torsoMat, bandRibMat));
   }
 
   if (type === 'cardigan' || type === 'shawl' || type === 'polo') {
@@ -2383,15 +3106,20 @@ export function rebuild3dGarment() {
       hemNorms.push(N);
     }
     const ponchoHemMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(state.zones.body).lerp(new THREE.Color(state.zones.rib), 0.45),
-      normalMap: currentRibNormalTex,
-      normalScale: new THREE.Vector2(normPower * 0.65, normPower * 0.65),
-      bumpMap: currentRibBumpTex,
-      bumpScale: bumpScale * 0.7,
+      color: new THREE.Color(state.zones.body).lerp(new THREE.Color(state.zones.rib), 0.42),
+      map: useNano && nanoRibAlbedoTex ? cloneNanoTex(nanoRibAlbedoTex, 22, 0.9) : null,
+      normalMap: useNano && nanoRibNormalTex ? cloneNanoTex(nanoRibNormalTex, 22, 0.9) : currentRibNormalTex,
+      normalScale: new THREE.Vector2(normPower * 0.85, normPower * 0.85),
       roughness: 0.94,
-      sheen: fuzzRatio * 0.55,
+      sheen: fuzzRatio * 0.65,
       sheenRoughness: 0.9,
       side: THREE.DoubleSide,
+    });
+    applyWoolFiberShader(ponchoHemMat, {
+      fuzzAmount: Math.max(0.35, fuzzRatio),
+      sheenHex: '#DECBB4',
+      isRib: useNano,
+      vBlend,
     });
     const ponchoHem = new THREE.Mesh(
       buildContouredRibStrip(hemPts, hemNorms, 0.022 * effW, 0.012, true),
@@ -2401,12 +3129,12 @@ export function rebuild3dGarment() {
     ponchoHem.receiveShadow = true;
     garmentRoot.add(ponchoHem);
 
-    const numTufts = 144;
-    const tasselGeo = new THREE.CylinderGeometry(0.0052, 0.0032, 0.102, 6);
+    const numTufts = 192;
+    const tasselGeo = new THREE.CylinderGeometry(0.0064, 0.0038, 0.112, 6);
     const tasselMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(state.zones.body).lerp(new THREE.Color(state.zones.rib), 0.35),
-      normalMap: currentRibNormalTex,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalMap: useNano && nanoRibNormalTex ? cloneNanoTex(nanoRibNormalTex, 2, 4) : currentRibNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughness: 0.95,
       metalness: 0.0,
       sheen: fuzzRatio * 0.65,
@@ -2442,8 +3170,8 @@ export function rebuild3dGarment() {
       cMesh.castShadow = true;
       cMesh.receiveShadow = true;
       garmentRoot?.add(sMesh, cMesh);
-      if (garmentRoot && currentSleeveAlbedoTex) {
-        addFurShellLayers(sleeveGeo, currentSleeveAlbedoTex, fuzzRatio, 3.5, 4.5, garmentRoot);
+      if (garmentRoot && sleeveMap) {
+        addFurShellLayers(sleeveGeo, sleeveMap, fuzzRatio, 3.5, 4.5, garmentRoot, currentSleeveGridTex, sleeveCols, sleeveRows);
       }
     });
   }
@@ -2480,13 +3208,9 @@ export function init3dGarmentViewport(container: HTMLElement): boolean {
 
   scene = new THREE.Scene();
 
-  // IBL físico para suavizar reflejos lanosos en modo claro u oscuro
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
-  scene.environmentIntensity = state.studioDarkMode ? 0.18 : 0.36;
-  roomEnv.dispose();
-  pmrem.dispose();
+  // HDRI Softbox de estudio editorial + contraste calibrado
+  scene.environment = buildSoftboxEnvironmentMap(renderer);
+  scene.environmentIntensity = state.studioDarkMode ? 0.22 : 0.3;
 
   // Cámara teleobjetivo de estudio (FOV 32) alejada proporcionalmente sin distorsión gran angular
   camera = new THREE.PerspectiveCamera(32, w / h, 0.1, 30);
@@ -2506,8 +3230,8 @@ export function init3dGarmentViewport(container: HTMLElement): boolean {
   backdropTex = createBackdropTexture(state.studioDarkMode);
   scene.background = backdropTex;
 
-  // Iluminación lateral a 45° para sombras reales de volumen en costado y bajo mangas
-  keyLight = new THREE.DirectionalLight(0xfff6e8, state.studioDarkMode ? 1.92 : 1.65);
+  // Esquema editorial: Key Softbox lateral a 45° + relleno moderado + recorte cálido-neutro
+  keyLight = new THREE.DirectionalLight(0xfff5e4, state.studioDarkMode ? 2.05 : 1.92);
   keyLight.position.set(-3.1, 2.35, 1.85);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
@@ -2523,14 +3247,24 @@ export function init3dGarmentViewport(container: HTMLElement): boolean {
 
   hemiLight = new THREE.HemisphereLight(
     0xebf0f7,
-    state.studioDarkMode ? 0x101319 : 0xd5cbb8,
-    state.studioDarkMode ? 0.26 : 0.56
+    state.studioDarkMode ? 0x101319 : 0xcdbca3,
+    state.studioDarkMode ? 0.24 : 0.42
   );
   scene.add(hemiLight);
 
-  rimLight = new THREE.DirectionalLight(0xe4ecfa, state.studioDarkMode ? 1.15 : 0.75);
+  rimLight = new THREE.DirectionalLight(0xeef3ff, state.studioDarkMode ? 1.25 : 0.92);
   rimLight.position.set(2.5, 1.25, -2.0);
   scene.add(rimLight);
+
+  // Suelo invisible capturador de sombra suave debajo del mástil sastre (sin escribir profundidad para evitar recuadro SSAO)
+  const floorShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 4),
+    new THREE.ShadowMaterial({ opacity: state.studioDarkMode ? 0.24 : 0.14, depthWrite: false })
+  );
+  floorShadow.rotation.x = -Math.PI * 0.5;
+  floorShadow.position.y = -1.39;
+  floorShadow.receiveShadow = true;
+  scene.add(floorShadow);
 
   mannequinGroup = new THREE.Group();
   garmentRoot = new THREE.Group();
@@ -2608,6 +3342,18 @@ export function init3dGarmentViewport(container: HTMLElement): boolean {
       mannequinGroup.rotation.y = garmentRoot.rotation.y;
     }
     controls?.update();
+
+    // Física 4D ligera en GPU: inercia de tela al girar y respiración natural según tensión de lana
+    swayTimeAccum += dt;
+    const curAz = (garmentRoot?.rotation.y || 0) + (controls?.getAzimuthalAngle() || 0);
+    const deltaAz = Math.atan2(Math.sin(curAz - prevAzimuthYaw), Math.cos(curAz - prevAzimuthYaw));
+    prevAzimuthYaw = curAz;
+    const tensionMobility = Math.max(0.45, 1.45 - (state.yarnTension || 1.2) * 0.45);
+    const impulse = Math.max(-0.08, Math.min(0.08, -deltaAz * 0.65)) * tensionMobility;
+    swayVelX += (impulse - swaySpringX * 14.0 - swayVelX * 5.2) * dt;
+    swaySpringX = Math.max(-0.016, Math.min(0.016, swaySpringX + swayVelX * dt));
+    const microBreath = Math.sin(swayTimeAccum * 1.35) * 0.0014 * tensionMobility;
+    clothSwayUniform.value.set(swaySpringX + microBreath, Math.cos(swayTimeAccum * 1.1) * 0.0009, swayTimeAccum * 1.6);
     if (composer) {
       composer.render(dt);
     } else if (renderer && scene && camera) {
@@ -2634,13 +3380,13 @@ export function sync3dBackdropTheme() {
   backdropTex?.dispose();
   backdropTex = createBackdropTexture(dark);
   scene.background = backdropTex;
-  scene.environmentIntensity = dark ? 0.18 : 0.36;
-  renderer.toneMappingExposure = dark ? 0.92 : 1.04;
-  if (keyLight) keyLight.intensity = dark ? 1.92 : 1.65;
-  if (rimLight) rimLight.intensity = dark ? 1.15 : 0.75;
+  scene.environmentIntensity = dark ? 0.22 : 0.3;
+  renderer.toneMappingExposure = dark ? 0.94 : 1.02;
+  if (keyLight) keyLight.intensity = dark ? 2.05 : 1.92;
+  if (rimLight) rimLight.intensity = dark ? 1.25 : 0.92;
   if (hemiLight) {
-    hemiLight.groundColor.setHex(dark ? 0x101319 : 0xd5cbb8);
-    hemiLight.intensity = dark ? 0.26 : 0.56;
+    hemiLight.groundColor.setHex(dark ? 0x101319 : 0xcdbca3);
+    hemiLight.intensity = dark ? 0.24 : 0.42;
   }
 }
 
@@ -2649,6 +3395,44 @@ export function render3dSnapshotDataUrl(): string | null {
   if (composer) composer.render();
   else renderer.render(scene, camera);
   return renderer.domElement.toDataURL('image/png');
+}
+
+// Renderiza retrato de estudio supermuestreado (alta resolución 1600×1800) preservando cada punto 3D
+export function render3dHiResStudioSnapshotDataUrl(targetW = 1600, targetH = 1800): string | null {
+  if (!renderer || !scene || !camera || !containerEl) return null;
+  const prevW = Math.max(240, containerEl.clientWidth || 640);
+  const prevH = Math.max(240, containerEl.clientHeight || 520);
+  const prevPr = renderer.getPixelRatio();
+  const prevAspect = camera.aspect;
+
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(targetW, targetH, false);
+    camera.aspect = targetW / targetH;
+    camera.updateProjectionMatrix();
+    if (composer) {
+      composer.setPixelRatio(1);
+      composer.setSize(targetW, targetH);
+      woolSsaoPass?.setSize(targetW, targetH);
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
+    return renderer.domElement.toDataURL('image/png');
+  } finally {
+    renderer.setPixelRatio(prevPr);
+    renderer.setSize(prevW, prevH, false);
+    camera.aspect = prevAspect;
+    camera.updateProjectionMatrix();
+    if (composer) {
+      composer.setPixelRatio(prevPr);
+      composer.setSize(prevW, prevH);
+      woolSsaoPass?.setSize(Math.round(prevW * prevPr), Math.round(prevH * prevPr));
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
+  }
 }
 
 export function dispose3dEngine() {
@@ -2662,14 +3446,32 @@ export function dispose3dEngine() {
   currentTorsoNormalTex?.dispose();
   currentTorsoRoughTex?.dispose();
   currentTorsoAoTex?.dispose();
+  currentTorsoGridTex?.dispose();
   currentSleeveAlbedoTex?.dispose();
   currentSleeveBumpTex?.dispose();
   currentSleeveNormalTex?.dispose();
   currentSleeveAoTex?.dispose();
+  currentSleeveGridTex?.dispose();
   currentRibAlbedoTex?.dispose();
   currentRibBumpTex?.dispose();
   currentRibNormalTex?.dispose();
   currentRibAoTex?.dispose();
+  nanoKnitAlbedoTex?.dispose();
+  nanoKnitNormalTex?.dispose();
+  nanoKnitAoTex?.dispose();
+  nanoRibAlbedoTex?.dispose();
+  nanoRibNormalTex?.dispose();
+  nanoRibAoTex?.dispose();
+  nanoLinenTex?.dispose();
+  nanoKnitAlbedoTex = null;
+  nanoKnitNormalTex = null;
+  nanoKnitAoTex = null;
+  nanoRibAlbedoTex = null;
+  nanoRibNormalTex = null;
+  nanoRibAoTex = null;
+  nanoLinenTex = null;
+  nanoLoadStarted = false;
+  nanoReady = false;
   transientTexs.forEach((t) => t.dispose());
   transientTexs = [];
   furAlphaCache.forEach((arr) => arr.forEach((t) => t.dispose()));

@@ -13,13 +13,67 @@ let macroComposer: EffectComposer | null = null;
 let macroScene: THREE.Scene | null = null;
 let macroCamera: THREE.PerspectiveCamera | null = null;
 let macroBokeh: BokehPass | null = null;
-let stitchMesh: THREE.InstancedMesh | null = null;
+let stitchMeshes: THREE.InstancedMesh[] = [];
+let weftMesh: THREE.InstancedMesh | null = null;
+let flyawayMesh: THREE.InstancedMesh | null = null;
 let backingMesh: THREE.Mesh | null = null;
 let yarnWoolMat: THREE.MeshPhysicalMaterial | null = null;
+let flyawayWoolMat: THREE.MeshPhysicalMaterial | null = null;
+let weftWoolMat: THREE.MeshStandardMaterial | null = null;
 let fiberNormalTex: THREE.CanvasTexture | null = null;
 let fiberDispTex: THREE.CanvasTexture | null = null;
+let fiberGrainTex: THREE.CanvasTexture | null = null;
+let nanoBgAlbedoTex: THREE.Texture | null = null;
+let nanoBgNormalTex: THREE.Texture | null = null;
+let nanoBgStarted = false;
 let lastTemplateKey = '';
 let webglMacroFailed = false;
+
+function ensureMacroNanoBg(canvas: HTMLCanvasElement) {
+  if (nanoBgStarted) return;
+  nanoBgStarted = true;
+  const loader = new THREE.TextureLoader();
+  let left = 2;
+  const done = () => {
+    left--;
+    if (left <= 0 && backingMesh && macroComposer) {
+      const m = backingMesh.material as THREE.MeshStandardMaterial;
+      if (nanoBgAlbedoTex) m.map = nanoBgAlbedoTex;
+      if (nanoBgNormalTex) m.normalMap = nanoBgNormalTex;
+      m.needsUpdate = true;
+      macroComposer.render();
+      void canvas;
+    }
+  };
+  loader.load(
+    './textures/wool_knit_8x12.webp',
+    (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(1.4, 2.1);
+      t.needsUpdate = true;
+      nanoBgAlbedoTex = t;
+      done();
+    },
+    undefined,
+    done
+  );
+  loader.load(
+    './textures/wool_knit_8x12_normal.webp',
+    (t) => {
+      t.colorSpace = THREE.NoColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(1.4, 2.1);
+      t.needsUpdate = true;
+      nanoBgNormalTex = t;
+      done();
+    },
+    undefined,
+    done
+  );
+}
 
 function getPatternColorAt(
   grid: number[][],
@@ -39,9 +93,9 @@ function getPatternColorAt(
 }
 
 // Micro-relieve y mapa de normales fibroso para simular el hilado mate en macro zoom
-function getFiberTextures(): { normalMap: THREE.CanvasTexture; dispMap: THREE.CanvasTexture } {
-  if (fiberNormalTex && fiberDispTex) {
-    return { normalMap: fiberNormalTex, dispMap: fiberDispTex };
+function getFiberTextures(): { normalMap: THREE.CanvasTexture; dispMap: THREE.CanvasTexture; grainMap: THREE.CanvasTexture } {
+  if (fiberNormalTex && fiberDispTex && fiberGrainTex) {
+    return { normalMap: fiberNormalTex, dispMap: fiberDispTex, grainMap: fiberGrainTex };
   }
   const w = 128;
   const h = 128;
@@ -51,6 +105,13 @@ function getFiberTextures(): { normalMap: THREE.CanvasTexture; dispMap: THREE.Ca
   const bCtx = bump.getContext('2d')!;
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, w, h);
+
+  const grain = document.createElement('canvas');
+  grain.width = w;
+  grain.height = h;
+  const gCtx = grain.getContext('2d')!;
+  gCtx.fillStyle = '#E8E4DC';
+  gCtx.fillRect(0, 0, w, h);
 
   let seed = 4219;
   const rand = () => {
@@ -70,6 +131,14 @@ function getFiberTextures(): { normalMap: THREE.CanvasTexture; dispMap: THREE.Ca
     bCtx.moveTo(x, y);
     bCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     bCtx.stroke();
+
+    const gLum = Math.round(205 + rand() * 50);
+    gCtx.strokeStyle = `rgba(${gLum},${gLum - 2},${gLum - 5},0.55)`;
+    gCtx.lineWidth = 0.7 + rand() * 1.1;
+    gCtx.beginPath();
+    gCtx.moveTo(x, y);
+    gCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    gCtx.stroke();
   }
 
   const src = bCtx.getImageData(0, 0, w, h).data;
@@ -115,11 +184,17 @@ function getFiberTextures(): { normalMap: THREE.CanvasTexture; dispMap: THREE.Ca
   fiberNormalTex.wrapT = THREE.RepeatWrapping;
   fiberNormalTex.repeat.set(3, 5);
 
-  return { normalMap: fiberNormalTex, dispMap: fiberDispTex };
+  fiberGrainTex = new THREE.CanvasTexture(grain);
+  fiberGrainTex.colorSpace = THREE.SRGBColorSpace;
+  fiberGrainTex.wrapS = THREE.RepeatWrapping;
+  fiberGrainTex.wrapT = THREE.RepeatWrapping;
+  fiberGrainTex.repeat.set(2, 4);
+
+  return { normalMap: fiberNormalTex, dispMap: fiberDispTex, grainMap: fiberGrainTex };
 }
 
-// Geometría real de 1 punto "V" con 2 patas entrelazadas y 3 cabos helicoidales reales por pata
-function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number): THREE.BufferGeometry {
+// Geometría real de 1 punto "V" con 2 patas asimétricas orgánicas y 3 cabos helicoidales reales
+function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number, asymmetry = 0): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -133,8 +208,8 @@ function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number): T
   ) => {
     const segs = 22;
     const radSegs = 8;
-    const orbitR = 0.064 * legRadiusScale;
-    const plyR = 0.08 * legRadiusScale;
+    const orbitR = 0.044 * legRadiusScale;
+    const plyR = 0.114 * legRadiusScale;
     const frames = centerCurve.computeFrenetFrames(segs, false);
 
     // Evaluamos centro helicoidal de este cabo específico a lo largo del punto V
@@ -175,19 +250,20 @@ function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number): T
     tubeGeo.dispose();
   };
 
-  // Curvas en "V" entrelazadas en Z: entran por debajo en -Z abajo, cruzan en relieve +Z y vuelven detrás arriba
+  // Curvas en "V" mullidas y tupidas entrelazadas (sin rendijas negras entre columnas)
+  const asym = asymmetry * 0.014;
   const leftLegCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.085, -0.58, -0.155),
-    new THREE.Vector3(-0.275, -0.21, 0.145),
-    new THREE.Vector3(-0.295, 0.24, 0.165),
-    new THREE.Vector3(-0.185, 0.56, -0.125),
+    new THREE.Vector3(-0.046, -0.54, -0.11),
+    new THREE.Vector3(-0.205 - asym, -0.16, 0.145),
+    new THREE.Vector3(-0.232 + asym * 0.5, 0.24, 0.165),
+    new THREE.Vector3(-0.128, 0.54, -0.095),
   ]);
 
   const rightLegCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.085, -0.58, -0.155),
-    new THREE.Vector3(0.275, -0.21, 0.145),
-    new THREE.Vector3(0.295, 0.24, 0.165),
-    new THREE.Vector3(0.185, 0.56, -0.125),
+    new THREE.Vector3(0.046, -0.54, -0.11),
+    new THREE.Vector3(0.205 - asym * 0.6, -0.16, 0.145),
+    new THREE.Vector3(0.232 + asym, 0.24, 0.165),
+    new THREE.Vector3(0.128, 0.54, -0.095),
   ]);
 
   for (let ply = 0; ply < 3; ply++) {
@@ -202,6 +278,26 @@ function build3PlyVStitchGeometry(twistTurns: number, legRadiusScale: number): T
   merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   merged.setIndex(indices);
   return merged;
+}
+
+// Micro-fibra suelta curva 3D para halo real de lana vista de cerca
+function buildFlyawayFiberGeometry(): THREE.BufferGeometry {
+  const c = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.036, 0.045, 0.024),
+    new THREE.Vector3(0.084, 0.052, 0.055),
+  ]);
+  return new THREE.TubeGeometry(c, 6, 0.0082, 4, false);
+}
+
+// Hebra trasera horizontal desenfocada detrás del punto V
+function buildBackingWeftGeometry(): THREE.BufferGeometry {
+  const c = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.42, -0.02, -0.16),
+    new THREE.Vector3(0.0, 0.03, -0.11),
+    new THREE.Vector3(0.42, -0.02, -0.16),
+  ]);
+  return new THREE.TubeGeometry(c, 10, 0.068, 6, false);
 }
 
 function initMacroWebGl(canvas: HTMLCanvasElement): boolean {
@@ -254,42 +350,65 @@ function initMacroWebGl(canvas: HTMLCanvasElement): boolean {
   rakingKey.shadow.normalBias = 0.012;
   macroScene.add(rakingKey);
 
-  const hemi = new THREE.HemisphereLight(0xf6f0e4, 0x2c2620, 0.62);
+  const hemi = new THREE.HemisphereLight(0xf6f0e4, 0x3b332b, 0.92);
   macroScene.add(hemi);
 
-  const fillRim = new THREE.DirectionalLight(0xeef2fb, 0.92);
+  const fillRim = new THREE.DirectionalLight(0xeef2fb, 1.05);
   fillRim.position.set(-3.2, -1.8, 1.8);
   macroScene.add(fillRim);
 
-  const { normalMap, dispMap } = getFiberTextures();
+  const { normalMap, dispMap, grainMap } = getFiberTextures();
   yarnWoolMat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
+    map: grainMap,
     normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.95, 0.95),
     displacementMap: dispMap,
     displacementScale: 0.011,
     displacementBias: -0.0055,
-    roughness: 0.94,
+    roughness: 0.96,
     metalness: 0.0,
-    specularIntensity: 0.05,
+    specularIntensity: 0.03,
     sheen: 0.72,
     sheenRoughness: 0.88,
     sheenColor: new THREE.Color('#f7f1e6'),
   });
 
-  // Plano trasero de tejido sombreado (color del tejido base en sombra, nunca negro plano)
-  const bgGeo = new THREE.PlaneGeometry(9, 9);
-  const bgMat = new THREE.MeshStandardMaterial({
-    color: shadeColor(state.zones.body || '#EBE3D5', -46),
+  flyawayWoolMat = new THREE.MeshPhysicalMaterial({
+    color: '#ffffff',
     roughness: 0.96,
     metalness: 0.0,
+    specularIntensity: 0.02,
+    sheen: 0.9,
+    sheenColor: new THREE.Color('#fbf7ee'),
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
+  weftWoolMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
     normalMap,
-    normalScale: new THREE.Vector2(1.2, 1.2),
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughness: 0.98,
+    metalness: 0.0,
+  });
+
+  // Plano trasero de tejido sombreado (lana real fotografiada de Nano Banana en sombra tras los puntos)
+  const bgGeo = new THREE.PlaneGeometry(9, 9);
+  const bgMat = new THREE.MeshStandardMaterial({
+    color: shadeColor(state.zones.body || '#EBE3D5', -22),
+    roughness: 0.96,
+    metalness: 0.0,
+    map: nanoBgAlbedoTex,
+    normalMap: nanoBgNormalTex || normalMap,
+    normalScale: new THREE.Vector2(1.25, 1.25),
   });
   backingMesh = new THREE.Mesh(bgGeo, bgMat);
   backingMesh.position.z = -0.22;
   backingMesh.receiveShadow = true;
   macroScene.add(backingMesh);
+  ensureMacroNanoBg(canvas);
 
   // Postprocesado macro con Depth-of-Field sutil + ACES Filmic OutputPass
   macroComposer = new EffectComposer(macroRenderer);
@@ -322,16 +441,19 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   // Actualizar fondo sombreado del tejido base tras los puntos (cálido en sombra, luminoso como lana real)
   if (backingMesh) {
     const bgMat = backingMesh.material as THREE.MeshStandardMaterial;
-    bgMat.color.set(shadeColor(bodyHex, -28));
+    bgMat.color.set(shadeColor(bodyHex, -22));
   }
   if (macroScene) {
-    macroScene.background = new THREE.Color(shadeColor(bodyHex, -38));
+    macroScene.background = new THREE.Color(shadeColor(bodyHex, -28));
   }
   if (macroRenderer) {
     macroRenderer.toneMappingExposure = state.studioDarkMode ? 0.96 : 1.06;
   }
-  yarnWoolMat.sheen = 0.4 + fuzz * 0.55;
+  yarnWoolMat.sheen = 0.45 + fuzz * 0.5;
   yarnWoolMat.displacementScale = 0.008 + fuzz * 0.008;
+  if (flyawayWoolMat) {
+    flyawayWoolMat.opacity = Math.min(0.65, 0.16 + fuzz * 0.48);
+  }
 
   const cols = state.gauge === 'chunky' ? 4 : state.gauge === 'fine' ? 6 : 5;
   const rows = state.gauge === 'chunky' ? 4 : state.gauge === 'fine' ? 5 : 4;
@@ -343,16 +465,52 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   const radiusScale = state.gauge === 'chunky' ? 1.12 : state.gauge === 'fine' ? 0.92 : 1.02;
   const templateKey = `${cols}_${rows}_${twistTurns.toFixed(2)}_${radiusScale.toFixed(2)}`;
 
-  if (!stitchMesh || lastTemplateKey !== templateKey) {
-    if (stitchMesh) {
-      macroScene.remove(stitchMesh);
-      stitchMesh.geometry.dispose();
+  if (stitchMeshes.length !== 3 || lastTemplateKey !== templateKey) {
+    stitchMeshes.forEach((m) => {
+      macroScene?.remove(m);
+      m.geometry.dispose();
+    });
+    stitchMeshes = [];
+    if (weftMesh) {
+      macroScene.remove(weftMesh);
+      weftMesh.geometry.dispose();
+      weftMesh = null;
     }
-    const stitchGeo = build3PlyVStitchGeometry(twistTurns, radiusScale);
-    stitchMesh = new THREE.InstancedMesh(stitchGeo, yarnWoolMat, totalCount);
-    stitchMesh.castShadow = true;
-    stitchMesh.receiveShadow = true;
-    macroScene.add(stitchMesh);
+    if (flyawayMesh) {
+      macroScene.remove(flyawayMesh);
+      flyawayMesh.geometry.dispose();
+      flyawayMesh = null;
+    }
+
+    const countsPerVar = [0, 0, 0];
+    for (let r = -1; r < rows + 1; r++) {
+      for (let c = -1; c < cols + 1; c++) {
+        countsPerVar[(((r + 2) * 7 + (c + 2) * 11) >>> 0) % 3]++;
+      }
+    }
+
+    const varSpecs: [number, number, number][] = [
+      [twistTurns * 0.94, radiusScale * 0.96, -1.0],
+      [twistTurns * 1.0, radiusScale * 1.02, 0.2],
+      [twistTurns * 1.12, radiusScale * 1.06, 1.0],
+    ];
+    varSpecs.forEach(([tw, rad, asym], vIdx) => {
+      const geo = build3PlyVStitchGeometry(tw, rad, asym);
+      const im = new THREE.InstancedMesh(geo, yarnWoolMat!, Math.max(1, countsPerVar[vIdx]));
+      im.castShadow = true;
+      im.receiveShadow = true;
+      macroScene!.add(im);
+      stitchMeshes.push(im);
+    });
+
+    weftMesh = new THREE.InstancedMesh(buildBackingWeftGeometry(), weftWoolMat!, totalCount);
+    weftMesh.receiveShadow = true;
+    macroScene.add(weftMesh);
+
+    const fibersPerStitch = 8;
+    flyawayMesh = new THREE.InstancedMesh(buildFlyawayFiberGeometry(), flyawayWoolMat!, totalCount * fibersPerStitch);
+    macroScene.add(flyawayMesh);
+
     lastTemplateKey = templateKey;
   }
 
@@ -369,9 +527,11 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   const centerC = Math.max(0, Math.floor(((grid[0]?.length || 1) - cols) * 0.5));
 
   const dummy = new THREE.Object3D();
-  const colPitch = 0.78;
-  const rowPitch = 0.72;
+  const flyDummy = new THREE.Object3D();
+  const colPitch = 0.64;
+  const rowPitch = 0.56;
   const colColor = new THREE.Color();
+  const varCursor = [0, 0, 0];
 
   let seed = 3137;
   const rand = () => {
@@ -380,34 +540,87 @@ export function renderMacroStitch3d(canvas: HTMLCanvasElement) {
   };
 
   let idx = 0;
+  let flyIdx = 0;
   for (let r = -1; r < rows + 1; r++) {
     for (let c = -1; c < cols + 1; c++) {
+      const vIdx = (((r + 2) * 7 + (c + 2) * 11) >>> 0) % 3;
+      const targetMesh = stitchMeshes[vIdx];
+      const slotIdx = varCursor[vIdx]++;
+
       const x = (c - (cols - 1) * 0.5) * colPitch;
       const y = ((rows - 1) * 0.5 - r) * rowPitch;
-      const zJit = (rand() - 0.5) * 0.018;
+      const zJit = (rand() - 0.5) * 0.022;
       dummy.position.set(x, y, zJit);
-      dummy.rotation.set((rand() - 0.5) * 0.035, (rand() - 0.5) * 0.035, (rand() - 0.5) * 0.025);
-      dummy.scale.set(1, 1, 1);
+      dummy.rotation.set((rand() - 0.5) * 0.045, (rand() - 0.5) * 0.045, (rand() - 0.5) * 0.032);
+      dummy.scale.set(0.96 + rand() * 0.08, 0.97 + rand() * 0.06, 1);
       dummy.updateMatrix();
-      stitchMesh.setMatrixAt(idx, dummy.matrix);
+      targetMesh.setMatrixAt(slotIdx, dummy.matrix);
 
       const hex = getPatternColorAt(grid, state.jqColors, bodyHex, centerR + r, centerC + c, state.hasCutoutBg);
       colColor.set(hex);
-      stitchMesh.setColorAt(idx, colColor);
+      colColor.offsetHSL(0, (rand() - 0.5) * 0.025, (rand() - 0.5) * 0.035);
+      targetMesh.setColorAt(slotIdx, colColor);
+
+      if (weftMesh) {
+        dummy.position.set(x, y - 0.12, -0.02);
+        dummy.rotation.set(0, 0, (rand() - 0.5) * 0.04);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        weftMesh.setMatrixAt(idx, dummy.matrix);
+        colColor.set(shadeColor(hex, -28));
+        weftMesh.setColorAt(idx, colColor);
+      }
+
+      if (flyawayMesh) {
+        colColor.set(shadeColor(hex, 12));
+        for (let fk = 0; fk < 8; fk++) {
+          const legSign = fk % 2 === 0 ? -1 : 1;
+          const fyOff = (rand() - 0.5) * 0.55;
+          const fxOff = legSign * (0.14 + rand() * 0.16);
+          flyDummy.position.set(x + fxOff, y + fyOff, zJit + 0.14 + rand() * 0.06);
+          flyDummy.rotation.set((rand() - 0.5) * 1.4, (rand() - 0.5) * 1.2, rand() * Math.PI * 2);
+          const fScale = fuzz > 0.08 ? (0.45 + fuzz * 0.85) * (0.7 + rand() * 0.7) : 0.001;
+          flyDummy.scale.setScalar(fScale);
+          flyDummy.updateMatrix();
+          flyawayMesh.setMatrixAt(flyIdx, flyDummy.matrix);
+          flyawayMesh.setColorAt(flyIdx, colColor);
+          flyIdx++;
+        }
+      }
       idx++;
     }
   }
-  stitchMesh.instanceMatrix.needsUpdate = true;
-  if (stitchMesh.instanceColor) stitchMesh.instanceColor.needsUpdate = true;
+  stitchMeshes.forEach((m) => {
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  });
+  if (weftMesh) {
+    weftMesh.instanceMatrix.needsUpdate = true;
+    if (weftMesh.instanceColor) weftMesh.instanceColor.needsUpdate = true;
+  }
+  if (flyawayMesh) {
+    flyawayMesh.instanceMatrix.needsUpdate = true;
+    if (flyawayMesh.instanceColor) flyawayMesh.instanceColor.needsUpdate = true;
+  }
 
   macroComposer.render();
 }
 
 export function disposeMacroStitch3d() {
-  if (stitchMesh) {
-    macroScene?.remove(stitchMesh);
-    stitchMesh.geometry.dispose();
-    stitchMesh = null;
+  stitchMeshes.forEach((m) => {
+    macroScene?.remove(m);
+    m.geometry.dispose();
+  });
+  stitchMeshes = [];
+  if (weftMesh) {
+    macroScene?.remove(weftMesh);
+    weftMesh.geometry.dispose();
+    weftMesh = null;
+  }
+  if (flyawayMesh) {
+    macroScene?.remove(flyawayMesh);
+    flyawayMesh.geometry.dispose();
+    flyawayMesh = null;
   }
   if (backingMesh) {
     backingMesh.geometry.dispose();
@@ -416,10 +629,21 @@ export function disposeMacroStitch3d() {
   }
   yarnWoolMat?.dispose();
   yarnWoolMat = null;
+  flyawayWoolMat?.dispose();
+  flyawayWoolMat = null;
+  weftWoolMat?.dispose();
+  weftWoolMat = null;
   fiberNormalTex?.dispose();
   fiberNormalTex = null;
   fiberDispTex?.dispose();
   fiberDispTex = null;
+  fiberGrainTex?.dispose();
+  fiberGrainTex = null;
+  nanoBgAlbedoTex?.dispose();
+  nanoBgAlbedoTex = null;
+  nanoBgNormalTex?.dispose();
+  nanoBgNormalTex = null;
+  nanoBgStarted = false;
   macroBokeh?.dispose();
   macroBokeh = null;
   macroComposer?.dispose();

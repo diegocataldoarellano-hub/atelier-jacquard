@@ -1,5 +1,6 @@
-import { ALL_GARMENT_TYPES, PLACEMENTS } from '../data/sweaters';
+import { ALL_GARMENT_TYPES, PLACEMENTS, YARN_TYPE_PROFILES } from '../data/sweaters';
 import { buildAnalysisCanvas, buildImageAnalysis } from '../engine/bgRemoval';
+import { render3dHiResStudioSnapshotDataUrl, render3dSnapshotDataUrl } from '../engine/garment3dEngine';
 import { computeYarnProportionsAndWeights, suggestKnittingTechnique } from '../engine/knittingEngine';
 import { invalidateRenderCaches, pushEditorHistory, state } from '../state/store';
 import { syncPhotoControlsUI } from './editorUI';
@@ -362,6 +363,88 @@ export function setupNvidiaStudioUI(
     } finally {
       btnAdvisor.disabled = false;
       btnAdvisor.innerHTML = orig;
+    }
+  });
+
+  // Estudio Fotográfico HD 1600px + Acabado Editorial Opcional NVIDIA FLUX
+  const photoModal = document.getElementById('studio-photo-modal');
+  const photoImg = document.getElementById('studio-photo-preview') as HTMLImageElement | null;
+  const photoStatus = document.getElementById('studio-photo-status');
+  const btnOpenPhoto = document.getElementById('btn-studio-photo');
+  const btnClosePhoto = document.getElementById('btn-close-studio-photo');
+  const btnDownloadPhoto = document.getElementById('btn-download-studio-hd');
+  const btnFluxPhoto = document.getElementById('btn-flux-studio-render') as HTMLButtonElement | null;
+  let currentStudioPhotoUrl = '';
+
+  btnOpenPhoto?.addEventListener('click', () => {
+    const hd = render3dHiResStudioSnapshotDataUrl(1600, 1800) || render3dSnapshotDataUrl();
+    if (!hd) {
+      showToast('Activa la vista Maniquí 3D para capturar la foto HD');
+      return;
+    }
+    currentStudioPhotoUrl = hd;
+    if (photoImg) photoImg.src = hd;
+    if (photoStatus) {
+      photoStatus.classList.add('hidden');
+      photoStatus.textContent = '';
+    }
+    photoModal?.classList.remove('hidden');
+  });
+
+  btnClosePhoto?.addEventListener('click', () => photoModal?.classList.add('hidden'));
+  photoModal?.addEventListener('click', (e) => {
+    if (e.target === photoModal) photoModal.classList.add('hidden');
+  });
+
+  btnDownloadPhoto?.addEventListener('click', () => {
+    if (!currentStudioPhotoUrl) return;
+    const link = document.createElement('a');
+    link.href = currentStudioPhotoUrl;
+    link.download = `${state.projectName.replace(/\s+/g, '_').toLowerCase()}_estudio_hd.png`;
+    link.click();
+    showToast('Foto de Estudio HD descargada');
+  });
+
+  btnFluxPhoto?.addEventListener('click', async () => {
+    const condSnap = render3dHiResStudioSnapshotDataUrl(1024, 1024) || currentStudioPhotoUrl;
+    if (!condSnap) return;
+    btnFluxPhoto.disabled = true;
+    const origLabel = btnFluxPhoto.textContent || '✨ Acabado FLUX Estudio (IA)';
+    btnFluxPhoto.textContent = 'Renderizando IA...';
+    if (photoStatus) {
+      photoStatus.classList.remove('hidden');
+      photoStatus.textContent = 'Enviando silueta 3D a NVIDIA FLUX Canny...';
+    }
+    try {
+      const garmentName = ALL_GARMENT_TYPES.find((g) => g.id === state.sweaterType)?.name || state.sweaterType;
+      const yarnProf = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
+      const res = await fetch(`${getApiBaseUrl()}/api/nvidia/studio-render`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: condSnap,
+          garmentName,
+          yarnDesc: `${yarnProf.name} ${yarnProf.gaugeLabel}`,
+          bodyHex: state.zones.body,
+          ribHex: state.zones.rib,
+          darkStudio: state.studioDarkMode,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; imageDataUrl?: string; error?: string };
+      if (!res.ok || !json.ok || !json.imageDataUrl) {
+        throw new Error(json.error || 'No se pudo generar el acabado FLUX');
+      }
+      currentStudioPhotoUrl = json.imageDataUrl;
+      if (photoImg) photoImg.src = json.imageDataUrl;
+      if (photoStatus) photoStatus.textContent = 'Acabado fotográfico FLUX listo (puedes descargarlo o cerrar).';
+      showToast('Acabado Estudio FLUX completado');
+    } catch (err: any) {
+      if (photoStatus) {
+        photoStatus.textContent = `${err?.message || 'Error FLUX'} — Tu captura 3D HD exacta sigue lista para descargar.`;
+      }
+    } finally {
+      btnFluxPhoto.disabled = false;
+      btnFluxPhoto.textContent = origLabel;
     }
   });
 }

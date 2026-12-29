@@ -17,277 +17,115 @@ export interface KnitPbrTextureSet {
   ribBump: HTMLCanvasElement;
   ribNormal: HTMLCanvasElement;
   ribAo: HTMLCanvasElement;
+  torsoColorGrid: HTMLCanvasElement;
+  sleeveColorGrid: HTMLCanvasElement;
+  torsoFrontCols: number;
+  torsoRows: number;
+  sleeveCols: number;
+  sleeveRows: number;
   key: string;
 }
 
 let cachedPbrKey = '';
 let cachedPbrSet: KnitPbrTextureSet | null = null;
+let fallbackNeutralMaps: {
+  bump: HTMLCanvasElement;
+  normal: HTMLCanvasElement;
+  roughness: HTMLCanvasElement;
+  ao: HTMLCanvasElement;
+} | null = null;
 
-interface LoopSprite {
-  albedo: HTMLCanvasElement;
-  height: HTMLCanvasElement;
+const rgbTupleCache = new Map<string, [number, number, number]>();
+function hexToRgbTuple(hex: string): [number, number, number] {
+  let hit = rgbTupleCache.get(hex);
+  if (hit) return hit;
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const n = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+  hit = Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [220, 212, 198];
+  rgbTupleCache.set(hex, hit);
+  return hit;
 }
 
-function drawVLeg(
-  ctx: CanvasRenderingContext2D,
-  x0: number,
-  y0: number,
-  cx1: number,
-  cy1: number,
-  cx2: number,
-  cy2: number,
-  x1: number,
-  y1: number
-) {
-  ctx.beginPath();
-  ctx.moveTo(x0, y0);
-  ctx.bezierCurveTo(cx1, cy1, cx2, cy2, x1, y1);
-}
-
-// Construye un punto "V" escultural (albedo + relieve) único por color de lana para tejer puntada por puntada
-function createLoopSpriteForColor(
-  hex: string,
-  sw: number,
-  sh: number,
-  twistPct: number,
-  fuzzPct: number,
-  yarnFactor: number
-): LoopSprite {
-  const overlap = Math.ceil(sh * 0.28);
-  const w = Math.max(10, Math.ceil(sw));
-  const h = Math.max(12, Math.ceil(sh + overlap));
-
-  const albedo = document.createElement('canvas');
-  albedo.width = w;
-  albedo.height = h;
-  const ctx = albedo.getContext('2d')!;
-
-  const height = document.createElement('canvas');
-  height.width = w;
-  height.height = h;
-  const hctx = height.getContext('2d')!;
-
-  const legW = Math.max(2.5, sw * (0.33 + yarnFactor * 0.065));
-  const shadowCol = shadeColor(hex, -28);
-  const midDark = shadeColor(hex, -16);
-  const hiCol = shadeColor(hex, 22);
-  const tipY = sh * 1.08;
-  const topY = sh * 0.08;
-
-  const paintArm = (isRight: boolean) => {
-    const xStart = isRight ? w * 0.83 : w * 0.17;
-    const xCtrl1 = isRight ? w * 0.86 : w * 0.14;
-    const xCtrl2 = isRight ? w * 0.62 : w * 0.38;
-    const xEnd = isRight ? w * 0.515 : w * 0.485;
-
-    ctx.lineCap = 'round';
-    hctx.lineCap = 'round';
-
-    ctx.strokeStyle = 'rgba(42, 32, 22, 0.17)';
-    ctx.lineWidth = legW * 1.32;
-    drawVLeg(ctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
-    ctx.stroke();
-
-    hctx.strokeStyle = '#3B3B3B';
-    hctx.lineWidth = legW * 1.38;
-    drawVLeg(hctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
-    hctx.stroke();
-
-    ctx.strokeStyle = shadowCol;
-    ctx.lineWidth = legW * 1.12;
-    drawVLeg(ctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
-    ctx.stroke();
-
-    hctx.strokeStyle = '#8F8F8F';
-    hctx.lineWidth = legW * 1.06;
-    drawVLeg(hctx, xStart, topY, xCtrl1, sh * 0.46, xCtrl2, sh * 0.82, xEnd, tipY);
-    hctx.stroke();
-
-    ctx.strokeStyle = hex;
-    ctx.lineWidth = legW * 0.9;
-    drawVLeg(ctx, xStart, topY + 0.4, xCtrl1, sh * 0.46, xCtrl2, sh * 0.8, xEnd, tipY - 0.5);
-    ctx.stroke();
-
-    hctx.strokeStyle = '#D4D4D4';
-    hctx.lineWidth = legW * 0.68;
-    drawVLeg(ctx, xStart, topY + 0.4, xCtrl1, sh * 0.46, xCtrl2, sh * 0.8, xEnd, tipY - 0.5);
-    hctx.stroke();
-
-    const specOffset = isRight ? -legW * 0.14 : legW * 0.14;
-    ctx.strokeStyle = hiCol;
-    ctx.globalAlpha = 0.16 + yarnFactor * 0.12;
-    ctx.lineWidth = Math.max(0.7, legW * 0.25);
-    drawVLeg(ctx, xStart + specOffset, topY + 1, xCtrl1 + specOffset, sh * 0.45, xCtrl2 + specOffset * 0.5, sh * 0.78, xEnd, tipY - 1.2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    hctx.strokeStyle = '#FFFFFF';
-    hctx.lineWidth = Math.max(0.8, legW * 0.28);
-    drawVLeg(hctx, xStart + specOffset, topY + 1, xCtrl1 + specOffset, sh * 0.45, xCtrl2 + specOffset * 0.5, sh * 0.78, xEnd, tipY - 1.2);
-    hctx.stroke();
-
-    const numCuts = twistPct > 68 ? 3 : twistPct > 28 ? 2 : 1;
-    for (let k = 0; k < numCuts; k++) {
-      const f = (k + 0.55) / (numCuts + 0.15);
-      const px = xStart + (xEnd - xStart) * f;
-      const py = topY + (tipY - topY) * f;
-      const dir = isRight ? -1 : 1;
-      hctx.strokeStyle = '#6A6A6A';
-      hctx.lineWidth = Math.max(0.7, legW * 0.22);
-      hctx.beginPath();
-      hctx.moveTo(px - dir * legW * 0.34, py - sh * 0.07);
-      hctx.lineTo(px + dir * legW * 0.34, py + sh * 0.07);
-      hctx.stroke();
-    }
-    ctx.globalAlpha = 1;
+function getFallbackNeutralMaps() {
+  if (fallbackNeutralMaps) return fallbackNeutralMaps;
+  const mk = (fill: string) => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const x = c.getContext('2d')!;
+    x.fillStyle = fill;
+    x.fillRect(0, 0, 64, 64);
+    return c;
   };
-
-  paintArm(false);
-  paintArm(true);
-  void fuzzPct;
-  void midDark;
-
-  return { albedo, height };
+  fallbackNeutralMaps = {
+    bump: mk('#808080'),
+    normal: mk('rgb(128,128,255)'),
+    roughness: mk('#f2f2f2'),
+    ao: mk('#ffffff'),
+  };
+  return fallbackNeutralMaps;
 }
 
-function bumpToAoCanvas(bumpCanvas: HTMLCanvasElement, outW: number, outH: number): HTMLCanvasElement {
-  const ao = document.createElement('canvas');
-  ao.width = outW;
-  ao.height = outH;
-  const ctx = ao.getContext('2d')!;
-  ctx.drawImage(bumpCanvas, 0, 0, outW, outH);
-  const img = ctx.getImageData(0, 0, outW, outH);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const h = d[i] / 255;
-    // Remapeo no lineal: resalta cavidades profundas entre V-loops sin oscurecer crestas de lana
-    const occ = Math.round(Math.max(58, Math.min(255, (0.26 + Math.pow(h, 0.72) * 0.74) * 255)));
-    d[i] = occ;
-    d[i + 1] = occ;
-    d[i + 2] = occ;
-    d[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return ao;
-}
+function createFastGridAndPreview(
+  cols: number,
+  rows: number,
+  getHex: (c: number, r: number) => string,
+  previewScaleX: number,
+  previewScaleY: number
+): { gridCanvas: HTMLCanvasElement; previewCanvas: HTMLCanvasElement } {
+  const gridCanvas = document.createElement('canvas');
+  gridCanvas.width = cols;
+  gridCanvas.height = rows;
+  const gCtx = gridCanvas.getContext('2d')!;
+  const img = gCtx.createImageData(cols, rows);
+  const data = img.data;
 
-function bumpToNormalCanvas(
-  bumpCanvas: HTMLCanvasElement,
-  outW: number,
-  outH: number,
-  strength: number
-): HTMLCanvasElement {
-  const work = document.createElement('canvas');
-  work.width = outW;
-  work.height = outH;
-  const wctx = work.getContext('2d')!;
-  wctx.drawImage(bumpCanvas, 0, 0, outW, outH);
-
-  const src = wctx.getImageData(0, 0, outW, outH).data;
-  const outImg = wctx.createImageData(outW, outH);
-  const dst = outImg.data;
-  const invStr = 1 / Math.max(0.25, strength);
-
-  for (let y = 0; y < outH; y++) {
-    const ym1 = y > 0 ? y - 1 : 0;
-    const yp1 = y < outH - 1 ? y + 1 : outH - 1;
-    for (let x = 0; x < outW; x++) {
-      const xm1 = x > 0 ? x - 1 : outW - 1;
-      const xp1 = x < outW - 1 ? x + 1 : 0;
-
-      const tl = src[(ym1 * outW + xm1) * 4] / 255;
-      const t = src[(ym1 * outW + x) * 4] / 255;
-      const tr = src[(ym1 * outW + xp1) * 4] / 255;
-      const l = src[(y * outW + xm1) * 4] / 255;
-      const r = src[(y * outW + xp1) * 4] / 255;
-      const bl = src[(yp1 * outW + xm1) * 4] / 255;
-      const b = src[(yp1 * outW + x) * 4] / 255;
-      const br = src[(yp1 * outW + xp1) * 4] / 255;
-
-      const dx = tr + 2 * r + br - (tl + 2 * l + bl);
-      const dy = bl + 2 * b + br - (tl + 2 * t + tr);
-
-      let nx = -dx;
-      let ny = -dy;
-      let nz = invStr;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nx /= len;
-      ny /= len;
-      nz /= len;
-
-      const p = (y * outW + x) * 4;
-      dst[p] = Math.round((nx * 0.5 + 0.5) * 255);
-      dst[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      dst[p + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      dst[p + 3] = 255;
+  for (let r = 0; r < rows; r++) {
+    const rowOff = r * cols;
+    for (let c = 0; c < cols; c++) {
+      const [cr, cg, cb] = hexToRgbTuple(getHex(c, r));
+      const pIdx = (rowOff + c) * 4;
+      data[pIdx] = cr;
+      data[pIdx + 1] = cg;
+      data[pIdx + 2] = cb;
+      data[pIdx + 3] = 255;
     }
   }
-  wctx.putImageData(outImg, 0, 0);
-  return work;
-}
+  gCtx.putImageData(img, 0, 0);
 
-function drawRibSheet(
-  albedoCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  ribColor: string,
-  pitchPx: number
-) {
-  const colTmp = ribColor.replace('#', '');
-  const r0 = parseInt(colTmp.slice(0, 2), 16) || 92;
-  const g0 = parseInt(colTmp.slice(2, 4), 16) || 58;
-  const b0 = parseInt(colTmp.slice(4, 6), 16) || 40;
-  const luma = (0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0) / 255;
-  const isDarkRib = luma < 0.35;
-
-  const baseRib = isDarkRib ? shadeColor(ribColor, 4) : ribColor;
-  const hiColor = isDarkRib ? shadeColor(ribColor, 13) : shadeColor(ribColor, 9);
-  const darkColor = isDarkRib ? shadeColor(ribColor, -4) : shadeColor(ribColor, -8);
-
-  albedoCtx.fillStyle = darkColor;
-  albedoCtx.fillRect(0, 0, w, h);
-  bumpCtx.fillStyle = '#6c6c6c';
-  bumpCtx.fillRect(0, 0, w, h);
-
-  const pitch = Math.max(10, Math.min(13, Math.round(pitchPx * 0.8)));
-
-  for (let x = 0; x < w; x += pitch) {
-    // Gradiente cilíndrico suave por cada columna de punto elástico visible sin barras duras en tapetas estrechas
-    const colGrad = albedoCtx.createLinearGradient(x, 0, x + pitch, 0);
-    colGrad.addColorStop(0.0, darkColor);
-    colGrad.addColorStop(0.18, baseRib);
-    colGrad.addColorStop(0.38, hiColor);
-    colGrad.addColorStop(0.58, baseRib);
-    colGrad.addColorStop(0.84, darkColor);
-    colGrad.addColorStop(1.0, darkColor);
-    albedoCtx.fillStyle = colGrad;
-    albedoCtx.fillRect(x, 0, pitch, h);
-
-    // Mini puntadas en V definidas sobre cada cresta del ribete
-    albedoCtx.globalAlpha = isDarkRib ? 0.25 : 0.18;
-    albedoCtx.strokeStyle = hiColor;
-    albedoCtx.lineWidth = 1.05;
-    for (let y = 0; y < h; y += pitch * 0.9) {
-      albedoCtx.beginPath();
-      albedoCtx.moveTo(x + pitch * 0.16, y);
-      albedoCtx.lineTo(x + pitch * 0.36, y + pitch * 0.48);
-      albedoCtx.lineTo(x + pitch * 0.56, y);
-      albedoCtx.stroke();
-    }
-    albedoCtx.globalAlpha = 1;
-
-    const bumpGrad = bumpCtx.createLinearGradient(x, 0, x + pitch, 0);
-    bumpGrad.addColorStop(0.0, '#6a6a6a');
-    bumpGrad.addColorStop(0.18, '#b6b6b6');
-    bumpGrad.addColorStop(0.38, '#dcdcdc');
-    bumpGrad.addColorStop(0.58, '#b4b4b4');
-    bumpGrad.addColorStop(0.84, '#6a6a6a');
-    bumpGrad.addColorStop(1.0, '#6a6a6a');
-    bumpCtx.fillStyle = bumpGrad;
-    bumpCtx.fillRect(x, 0, pitch, h);
+  const previewCanvas = document.createElement('canvas');
+  const pw = Math.max(64, cols * previewScaleX);
+  const ph = Math.max(64, rows * previewScaleY);
+  previewCanvas.width = pw;
+  previewCanvas.height = ph;
+  const pCtx = previewCanvas.getContext('2d')!;
+  pCtx.imageSmoothingEnabled = false;
+  pCtx.drawImage(gridCanvas, 0, 0, pw, ph);
+  pCtx.fillStyle = 'rgba(0,0,0,0.06)';
+  for (let x = 0; x < pw; x += previewScaleX) {
+    pCtx.fillRect(x, 0, 1, ph);
   }
+  for (let y = 0; y < ph; y += previewScaleY) {
+    pCtx.fillRect(0, y, pw, 1);
+  }
+  return { gridCanvas, previewCanvas };
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function getPatternColorAt(grid: number[][], palette: string[], fallbackHex: string, r: number, c: number, transparentZero: boolean): string {
   const rows = grid.length || 1;
@@ -321,9 +159,8 @@ function sampleTileColor(
   return palette[idx] || palette[0] || fallbackHex;
 }
 
-// Genera mapas PBR completos puntada-por-puntada (Albedo + Bump + Normal + Roughness) adaptados a cada prenda
+// Genera mapa de color por puntada (<1 ms) para sombreado Nano Banana en GPU + vista previa 2D
 export function build3dGarmentTextures(): KnitPbrTextureSet {
-  const yarnProf = YARN_TYPE_PROFILES[state.yarnType] || YARN_TYPE_PROFILES.merino_7gg;
   const bodyHex = state.zones.body;
   const sleeveHex = state.sleevesSameAsBody ? state.zones.body : state.zones.sleeves;
   const ribHex = state.zones.rib;
@@ -364,47 +201,6 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
     return cachedPbrSet;
   }
 
-  const W = 2048;
-  const H = 1280;
-  const halfW = W * 0.5;
-
-  const torsoAlbedo = document.createElement('canvas');
-  torsoAlbedo.width = W;
-  torsoAlbedo.height = H;
-  const tCtx = torsoAlbedo.getContext('2d')!;
-
-  const torsoBump = document.createElement('canvas');
-  torsoBump.width = W;
-  torsoBump.height = H;
-  const tbCtx = torsoBump.getContext('2d')!;
-
-  const torsoRoughness = document.createElement('canvas');
-  torsoRoughness.width = W;
-  torsoRoughness.height = H;
-  const trCtx = torsoRoughness.getContext('2d')!;
-
-  const SW = 768;
-  const SH = 896;
-  const sleeveAlbedo = document.createElement('canvas');
-  sleeveAlbedo.width = SW;
-  sleeveAlbedo.height = SH;
-  const sCtx = sleeveAlbedo.getContext('2d')!;
-
-  const sleeveBump = document.createElement('canvas');
-  sleeveBump.width = SW;
-  sleeveBump.height = SH;
-  const sbCtx = sleeveBump.getContext('2d')!;
-
-  const ribAlbedo = document.createElement('canvas');
-  ribAlbedo.width = 512;
-  ribAlbedo.height = 512;
-  const rCtx = ribAlbedo.getContext('2d')!;
-
-  const ribBump = document.createElement('canvas');
-  ribBump.width = 512;
-  ribBump.height = 512;
-  const rbCtx = ribBump.getContext('2d')!;
-
   const p = state.placement;
   const pGrid = state.patternGrid.length ? state.patternGrid : [[0]];
   const pRows = pGrid.length;
@@ -412,47 +208,17 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
   const pal = state.jqColors;
   const isOpenCardigan = state.sweaterType === 'cardigan' || state.sweaterType === 'shawl' || state.sweaterType === 'bolero';
 
-  // Escala 7-Gauge legible por defecto (puntos V bien definidos y con volumen real)
-  const baseColsByGauge = state.gauge === 'chunky' ? 30 : state.gauge === 'fine' ? 54 : 40;
+  // Escala auténtica de tejido 7-Gauge DK (~54 cols) para que cada V-stitch sea legible y mullida en cámara de estudio
+  const baseColsByGauge = state.gauge === 'chunky' ? 38 : state.gauge === 'fine' ? 74 : 54;
   let visFrontCols = baseColsByGauge;
   if (p === 'big_center') {
     const sts10 = Math.max(8, state.measurements.stsPer10 || 22);
     const motifWcm = state.motifPos.matchGauge ? (pCols * 10) / sts10 : state.motifPos.widthCm;
     const uFracW = Math.min(0.92, Math.max(0.16, motifWcm / Math.max(24, state.measurements.widthCm)));
-    visFrontCols = Math.min(104, Math.max(baseColsByGauge, Math.round(pCols / uFracW)));
+    visFrontCols = Math.min(82, Math.max(baseColsByGauge, Math.round(pCols / uFracW)));
   }
   const aspectRatio = (state.measurements.lengthCm || 65) / Math.max(30, state.measurements.widthCm || 52);
-  const visRows = Math.max(40, Math.min(120, Math.round(visFrontCols * aspectRatio * 1.15)));
-
-  const sw = halfW / visFrontCols;
-  const sh = H / visRows;
-
-  const twist = state.yarnTwist ?? yarnProf.twist;
-  const fuzz = state.yarnFuzz ?? yarnProf.fuzz;
-  const yarnFactor = state.realisticTexture ? Math.max(0.25, state.yarnLook / 100) : 0.15;
-
-  const spriteCache = new Map<string, LoopSprite>();
-  const getSprite = (hex: string, colW: number, rowH: number): LoopSprite => {
-    const k = `${hex}_${colW.toFixed(1)}_${rowH.toFixed(1)}`;
-    let sp = spriteCache.get(k);
-    if (!sp) {
-      sp = createLoopSpriteForColor(hex, colW, rowH, twist, fuzz, yarnFactor);
-      spriteCache.set(k, sp);
-    }
-    return sp;
-  };
-
-  tCtx.fillStyle = shadeColor(bodyHex, -34);
-  tCtx.fillRect(0, 0, W, H);
-  tbCtx.fillStyle = '#141414';
-  tbCtx.fillRect(0, 0, W, H);
-  trCtx.fillStyle = '#ECECEC';
-  trCtx.fillRect(0, 0, W, H);
-
-  sCtx.fillStyle = shadeColor(sleeveHex, -34);
-  sCtx.fillRect(0, 0, SW, SH);
-  sbCtx.fillStyle = '#141414';
-  sbCtx.fillRect(0, 0, SW, SH);
+  const visRows = Math.max(54, Math.min(156, Math.round(visFrontCols * aspectRatio * 1.15)));
 
   const tilesHorizontalFront = Math.max(2, Math.round(visFrontCols / Math.max(10, pCols)));
   const bandRows = Math.max(Math.round(visRows * 0.2), Math.min(Math.round(visRows * 0.34), Math.round(pRows * 1.35)));
@@ -586,31 +352,16 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
     return bodyHex;
   };
 
-  for (let r = 0; r < visRows; r++) {
-    const py = r * sh;
-    for (let c = 0; c < visFrontCols; c++) {
-      const pxF = c * sw;
-      const hexF = resolveTorsoStitchHex(c, r, true);
-      const spF = getSprite(hexF, sw, sh);
-      tCtx.drawImage(spF.albedo, pxF, py);
-      tbCtx.drawImage(spF.height, pxF, py);
+  const { gridCanvas: torsoColorGrid, previewCanvas: torsoAlbedo } = createFastGridAndPreview(
+    visFrontCols * 2,
+    visRows,
+    (c, r) => (c < visFrontCols ? resolveTorsoStitchHex(c, r, true) : resolveTorsoStitchHex(c - visFrontCols, r, false)),
+    4,
+    3
+  );
 
-      const pxB = halfW + c * sw;
-      const hexB = resolveTorsoStitchHex(c, r, false);
-      const spB = getSprite(hexB, sw, sh);
-      tCtx.drawImage(spB.albedo, pxB, py);
-      tbCtx.drawImage(spB.height, pxB, py);
-    }
-  }
-
-  trCtx.globalAlpha = 0.25;
-  trCtx.drawImage(torsoBump, 0, 0);
-  trCtx.globalAlpha = 1;
-
-  const sleeveCols = Math.max(32, Math.round(visFrontCols * 0.88));
-  const sleeveRows = Math.max(46, Math.round(visRows * 1.02));
-  const sSw = SW / sleeveCols;
-  const sSh = SH / sleeveRows;
+  const sleeveCols = Math.max(40, Math.round(visFrontCols * 0.88));
+  const sleeveRows = Math.max(60, Math.round(visRows * 1.02));
   const slTilesX = Math.max(2, Math.round(sleeveCols / Math.max(10, pCols)));
 
   const resolveSleeveHex = (c: number, r: number): string => {
@@ -628,56 +379,67 @@ export function build3dGarmentTextures(): KnitPbrTextureSet {
       return sampleTileColor(pGrid, pal, sleeveHex, r, c, sleeveRows * 0.28, sleeveCols, 1.1, slTilesX);
     }
     const g = trimGrid || pGrid;
-    if ((p === 'yoke' && state.cuffBandMatch) || p === 'combo') {
-      if (r >= sleeveRows * 0.14 && r < sleeveRows * 0.34) {
-        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.14, c, sleeveRows * 0.2, sleeveCols, 1, slTilesX);
+    // Sincronía circular continua en canesú: la copa superior de manga enlaza con el canesú del pecho
+    if (p === 'yoke' && state.cuffBandMatch) {
+      if (r >= sleeveRows * 0.01 && r < sleeveRows * 0.34) {
+        return sampleTileColor(pGrid, pal, sleeveHex, r - sleeveRows * 0.01, c, sleeveRows * 0.33, sleeveCols, 1.15, slTilesX);
       }
-      if (r >= sleeveRows * 0.72 && r < sleeveRows * 0.9) {
-        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.72, c, sleeveRows * 0.18, sleeveCols, 1, slTilesX);
+      if (r >= sleeveRows * 0.78 && r < sleeveRows * 0.94) {
+        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.78, c, sleeveRows * 0.16, sleeveCols, 1, slTilesX);
+      }
+    }
+    if (p === 'combo') {
+      if (r >= sleeveRows * 0.08 && r < sleeveRows * 0.3) {
+        return sampleTileColor(pGrid, pal, sleeveHex, r - sleeveRows * 0.08, c, sleeveRows * 0.22, sleeveCols, 1, slTilesX);
+      }
+      if (r >= sleeveRows * 0.76 && r < sleeveRows * 0.93) {
+        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.76, c, sleeveRows * 0.17, sleeveCols, 1, slTilesX);
       }
     }
     if ((p === 'chest_band' && state.cuffBandMatch) || p === 'hem_cuffs') {
-      if (r >= sleeveRows * 0.74 && r < sleeveRows * 0.92) {
-        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.74, c, sleeveRows * 0.18, sleeveCols, 1, slTilesX);
+      if (r >= sleeveRows * 0.76 && r < sleeveRows * 0.93) {
+        return sampleTileColor(g, pal, sleeveHex, r - sleeveRows * 0.76, c, sleeveRows * 0.17, sleeveCols, 1, slTilesX);
       }
     }
     return sleeveHex;
   };
 
-  for (let r = 0; r < sleeveRows; r++) {
-    const py = r * sSh;
-    for (let c = 0; c < sleeveCols; c++) {
-      const hexS = resolveSleeveHex(c, r);
-      const spS = getSprite(hexS, sSw, sSh);
-      sCtx.drawImage(spS.albedo, c * sSw, py);
-      sbCtx.drawImage(spS.height, c * sSw, py);
-    }
-  }
+  const { gridCanvas: sleeveColorGrid, previewCanvas: sleeveAlbedo } = createFastGridAndPreview(
+    sleeveCols,
+    sleeveRows,
+    resolveSleeveHex,
+    4,
+    3
+  );
 
-  drawRibSheet(rCtx, rbCtx, 512, 512, ribHex, Math.max(13, Math.min(18, Math.round(sw * 0.6))));
+  const ribAlbedo = document.createElement('canvas');
+  ribAlbedo.width = 64;
+  ribAlbedo.height = 64;
+  const rCtx = ribAlbedo.getContext('2d')!;
+  rCtx.fillStyle = ribHex;
+  rCtx.fillRect(0, 0, 64, 64);
 
-  const normStrength = 2.05 + yarnFactor * 1.35;
-  const torsoNormal = bumpToNormalCanvas(torsoBump, 1024, 640, normStrength);
-  const sleeveNormal = bumpToNormalCanvas(sleeveBump, 384, 448, normStrength);
-  const ribNormal = bumpToNormalCanvas(ribBump, 256, 256, normStrength * 1.15);
-  const torsoAo = bumpToAoCanvas(torsoBump, 1024, 640);
-  const sleeveAo = bumpToAoCanvas(sleeveBump, 384, 448);
-  const ribAo = bumpToAoCanvas(ribBump, 256, 256);
-
+  const neu = getFallbackNeutralMaps();
   cachedPbrSet = {
     torsoAlbedo,
-    torsoBump,
-    torsoNormal,
-    torsoRoughness,
-    torsoAo,
+    torsoBump: neu.bump,
+    torsoNormal: neu.normal,
+    torsoRoughness: neu.roughness,
+    torsoAo: neu.ao,
     sleeveAlbedo,
-    sleeveBump,
-    sleeveNormal,
-    sleeveAo,
+    sleeveBump: neu.bump,
+    sleeveNormal: neu.normal,
+    sleeveAo: neu.ao,
     ribAlbedo,
-    ribBump,
-    ribNormal,
-    ribAo,
+    ribBump: neu.bump,
+    ribNormal: neu.normal,
+    ribAo: neu.ao,
+    torsoColorGrid,
+    sleeveColorGrid,
+    torsoFrontCols: visFrontCols,
+    torsoRows: visRows,
+    sleeveCols,
+    sleeveRows,
     key,
   };
   cachedPbrKey = key;

@@ -707,6 +707,7 @@
                 <button type="button" id="btn-3d-reset" title="Centrar cámara 3D" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal">⌖</button>
                 <button type="button" id="btn-toggle-macro" title="Mostrar/ocultar Micro 3D del Punto" class="px-2 py-1 rounded-lg bg-indigoYarn/15 hover:bg-indigoYarn/25 border border-indigoYarn/40 text-[11px] font-bold text-indigoYarn">🔬 Micro 3D</button>
                 <button type="button" id="btn-toggle-pieces" title="Mostrar/ocultar Piezas 2D (Delantero/Espalda/Mangas)" class="px-2 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal">✂️ Piezas</button>
+                <button type="button" id="btn-studio-photo" title="Capturar Foto Estudio HD 1600px y Acabado IA" class="px-2 py-1 rounded-lg bg-terracotta/15 hover:bg-terracotta/25 border border-terracotta/35 text-[11px] font-bold text-terracotta">📸 Foto HD</button>
                 <button type="button" id="btn-quick-open-free-pos" class="px-2.5 py-1 rounded-lg bg-linen hover:bg-sand/70 border border-sand text-[11px] font-semibold text-charcoal shrink-0">🎯 Ubicar</button>
               </div>
             </div>
@@ -1088,6 +1089,28 @@
         <button type="button" id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-white border border-sand font-bold text-left flex items-center justify-between">
           <span>📑 Tabla CSV de Puntos</span><span>→</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="studio-photo-modal" class="hidden fixed inset-0 z-50 bg-charcoal/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-cream border border-sand rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-sand flex items-center justify-between bg-linen">
+        <div>
+          <h2 class="font-serif text-lg font-bold">Estudio Fotográfico 3D HD</h2>
+          <p class="text-[11px] text-muted">Captura exacta 1600×1800 de tu tejido y acabado editorial opcional</p>
+        </div>
+        <button type="button" id="btn-close-studio-photo" class="px-3 py-1 rounded-lg bg-charcoal text-white text-xs font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3">
+        <div class="rounded-xl overflow-hidden border border-sand bg-linen/70 flex items-center justify-center min-h-[280px] max-h-[56vh]">
+          <img id="studio-photo-preview" alt="Captura Estudio 3D HD" class="max-h-[54vh] w-auto object-contain" />
+        </div>
+        <p id="studio-photo-status" class="hidden text-xs text-muted bg-white border border-sand rounded-lg px-2.5 py-1.5"></p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button type="button" id="btn-download-studio-hd" class="py-2.5 px-3 rounded-xl bg-terracotta hover:bg-terracotta-dark text-white text-xs font-bold transition">💾 Descargar PNG 1600px</button>
+          <button type="button" id="btn-flux-studio-render" class="py-2.5 px-3 rounded-xl bg-indigoYarn hover:bg-indigoYarn-dark text-white text-xs font-bold transition">✨ Acabado FLUX Estudio (IA)</button>
+        </div>
       </div>
     </div>
   </div>
